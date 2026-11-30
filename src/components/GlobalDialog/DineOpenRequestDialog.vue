@@ -369,8 +369,9 @@
             </div>
 
             <!-- 送单会整批拒（锅底不止一份等）：说清这一轮会整批退回，和送单结果一样（POS-1039） -->
+            <!-- 有逐轮的预告（POS-1183）时整轮退回已经在下面按轮说了，不再说一遍 -->
             <v-alert
-                v-if="queuedRefusal"
+                v-if="queuedRefusal && !queuedCheck"
                 class="mb-3"
                 dense
                 text
@@ -386,8 +387,9 @@
                 type="warning"
             >{{ $t('DineOpenOverQuota', { people: partyCount, send: queuedOutcome.send, back: queuedOutcome.back }) }}
             </v-alert>
+            <!-- 没有逐轮预告时（老云端、已开的桌上改成单点）的笼统提示：自助点的免费菜单点要钱，退回客人购物车（POS-1164）；有预告时按预告照实说（POS-1183） -->
             <v-alert
-                v-if="editable && hasBuffet && form.mode !== 'BUFFET' && guestChoice.mode === 'BUFFET' && queuedLines.length > 0"
+                v-if="editable && hasBuffet && form.mode !== 'BUFFET' && guestChoice.mode === 'BUFFET' && queuedLines.length > 0 && !queuedCheck"
                 class="mb-3"
                 dense
                 text
@@ -627,7 +629,10 @@ export default {
      */
     queuedCheck () {
       const d = this.detail
-      if (!d || !this.tableOpen || !(d.queued ?? []).length) return null
+      if (!d || !(d.queued ?? []).length) return null
+      // 桌还没开（POS-1183，云端 POS-1174）：按服务员现在选的开桌方式看云端算好的那一份——自助看所选类型的 queuedCheck，
+      // 单点看 alcQueuedCheck（自助点的免费菜单点要钱，退回客人购物车，POS-1164）；还没选类型、老云端没有时是 null，照旧
+      if (!this.tableOpen) return this.form.mode === 'BUFFET' ? (this.pickedType?.queuedCheck ?? null) : (d.alcQueuedCheck ?? null)
       const buffet = this.form.mode === 'BUFFET'
       const typeChanged = this.adjusting && (buffet !== this.storeBuffet ||
         (buffet && (this.form.consumeTypeId ?? null) !== (d.tableConsumeTypeId ?? null)))
@@ -644,12 +649,21 @@ export default {
     },
     queuedCheckLines () {
       const c = this.queuedCheck
-      if (!c || !(c.droppedDishes > 0 || c.failedRounds > 0)) return []
+      if (!c) return []
       const lines = []
       if (c.droppedDishes > 0) lines.push(this.$t('DineOpenQueuedCheckDropped', { count: c.droppedDishes }))
-      // 整轮都不在本桌菜单里写「都不在本桌菜单里」，别的原因（卖完、不在供应时段等）写「现在都送不了」
-      this.queuedFailedRounds.forEach(r => lines.push(this.$t(
-        r.dropped === r.dishes ? 'DineOpenQueuedCheckRoundFailed' : 'DineOpenQueuedCheckRoundFailedOther', { n: r.n })))
+      // 回客人购物车的（back）：现在点不了（卖完、不在供应时段等），或自助点的免费菜按单点开桌要按菜单价重新点（POS-1164）。
+      // 云端不按原因分开数，所以不说是「免费菜」，单点时把「单点要按菜单价」写进原因里（POS-1183）
+      const alc = this.form.mode !== 'BUFFET'
+      const partlyBack = (c.rounds ?? []).filter(r => !r.failed).reduce((n, r) => n + (r.back ?? 0), 0)
+      if (partlyBack > 0) lines.push(this.$t(alc ? 'DineOpenQueuedCheckBackAlc' : 'DineOpenQueuedCheckBack', { count: partlyBack }))
+      // 整轮没送的轮：按锅底规则整轮退回的写原因（refusal，POS-1163）；有回购物车的（最常见是一整轮免费菜、改成单点）写退回购物车几道；
+      // 整轮都不在本桌菜单里写「都不在本桌菜单里」，其余写「现在都送不了」
+      this.queuedFailedRounds.forEach(r => {
+        if (r.refusal) lines.push(this.$t(refusalKey('DineOpenQueuedCheckRoundRefused_', r.refusal), { n: r.n }))
+        else if (r.back > 0) lines.push(this.$t(alc ? 'DineOpenQueuedCheckRoundBackAlc' : 'DineOpenQueuedCheckRoundBack', { n: r.n, count: r.back }))
+        else lines.push(this.$t(r.dropped === r.dishes ? 'DineOpenQueuedCheckRoundFailed' : 'DineOpenQueuedCheckRoundFailedOther', { n: r.n }))
+      })
       return lines
     },
     /** 选的自助类型有没有儿童价档；没有档位的（常见的是火锅）和单点都能填儿童 */
