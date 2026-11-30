@@ -667,6 +667,7 @@ import {
   toast
 } from '@/oldjs/common'
 import hillo from 'hillo'
+import { canChangeToBuffet, isOpenPriceDish } from '@/views/TablePage/storeMenuRules'
 import { optionalAuthorizeAsync, printZwichenBonPost } from '@/oldjs/api'
 import { dragscroll } from 'vue-dragscroll'
 
@@ -1013,7 +1014,7 @@ export default {
           this.submitModification(apply, dish, count)
           return
         }
-        if (dish.code.toLowerCase().includes('ea')) {
+        if (isOpenPriceDish(dish.code)) {
           if (dish.name.includes('-')) {
             try {
               const [name, priceInfo] = dish.name.split('-')
@@ -1208,7 +1209,7 @@ export default {
       dish.apply = _mod
       dish.forceFormat = true
 
-      if (dish.code.toLowerCase().includes('ea')) {
+      if (isOpenPriceDish(dish.code)) {
         const rule = dish.name.match(/(\d+(?:\.\d+)?)\s*\/\s*\d+(?:\.\d+)?\s*kg/)
         if (rule) {
           this.showExtraWeighingDish(dish)
@@ -1788,7 +1789,7 @@ export default {
             this.changeServant()
           }
         })
-        if (this.consumeTypeId === 1 || this.consumeTypeId === 5) {
+        if (canChangeToBuffet(this.consumeTypeId)) {
           normalActions.push({
             title: 'ChangeToBuffet',
             icon: 'mdi-silverware',
