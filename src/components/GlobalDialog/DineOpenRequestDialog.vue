@@ -387,7 +387,7 @@
                 type="warning"
             >{{ $t('DineOpenOverQuota', { people: partyCount, send: queuedOutcome.send, back: queuedOutcome.back }) }}
             </v-alert>
-            <!-- 老云端没有逐轮预告（queuedCheck / alcQueuedCheck）时的笼统提示；有预告时按预告照实说（POS-1183） -->
+            <!-- 没有逐轮预告时（老云端、已开的桌上改成单点）的笼统提示：自助点的免费菜单点要钱，退回客人购物车（POS-1164）；有预告时按预告照实说（POS-1183） -->
             <v-alert
                 v-if="editable && hasBuffet && form.mode !== 'BUFFET' && guestChoice.mode === 'BUFFET' && queuedLines.length > 0 && !queuedCheck"
                 class="mb-3"
@@ -652,16 +652,18 @@ export default {
       if (!c) return []
       const lines = []
       if (c.droppedDishes > 0) lines.push(this.$t('DineOpenQueuedCheckDropped', { count: c.droppedDishes }))
-      // 送一部分的轮里回客人购物车的（现在点不了；自助点的免费菜按单点开桌要按菜单价重新点，POS-1164）；
-      // 整轮退回的由下面按轮说。单点开桌时说清是免费菜（POS-1183）
+      // 回客人购物车的（back）：现在点不了（卖完、不在供应时段等），或自助点的免费菜按单点开桌要按菜单价重新点（POS-1164）。
+      // 云端不按原因分开数，所以不说是「免费菜」，单点时把「单点要按菜单价」写进原因里（POS-1183）
+      const alc = this.form.mode !== 'BUFFET'
       const partlyBack = (c.rounds ?? []).filter(r => !r.failed).reduce((n, r) => n + (r.back ?? 0), 0)
-      if (partlyBack > 0) {
-        lines.push(this.$t(this.form.mode !== 'BUFFET' ? 'DineOpenQueuedCheckBackAlc' : 'DineOpenQueuedCheckBack', { count: partlyBack }))
-      }
-      // 按锅底规则整轮退回的写原因（refusal，POS-1163）；整轮都不在本桌菜单里写「都不在本桌菜单里」，别的原因（卖完、不在供应时段等）写「现在都送不了」
-      this.queuedFailedRounds.forEach(r => lines.push(r.refusal
-        ? this.$t(refusalKey('DineOpenQueuedCheckRoundRefused_', r.refusal), { n: r.n })
-        : this.$t(r.dropped === r.dishes ? 'DineOpenQueuedCheckRoundFailed' : 'DineOpenQueuedCheckRoundFailedOther', { n: r.n })))
+      if (partlyBack > 0) lines.push(this.$t(alc ? 'DineOpenQueuedCheckBackAlc' : 'DineOpenQueuedCheckBack', { count: partlyBack }))
+      // 整轮没送的轮：按锅底规则整轮退回的写原因（refusal，POS-1163）；有回购物车的（最常见是一整轮免费菜、改成单点）写退回购物车几道；
+      // 整轮都不在本桌菜单里写「都不在本桌菜单里」，其余写「现在都送不了」
+      this.queuedFailedRounds.forEach(r => {
+        if (r.refusal) lines.push(this.$t(refusalKey('DineOpenQueuedCheckRoundRefused_', r.refusal), { n: r.n }))
+        else if (r.back > 0) lines.push(this.$t(alc ? 'DineOpenQueuedCheckRoundBackAlc' : 'DineOpenQueuedCheckRoundBack', { n: r.n, count: r.back }))
+        else lines.push(this.$t(r.dropped === r.dishes ? 'DineOpenQueuedCheckRoundFailed' : 'DineOpenQueuedCheckRoundFailedOther', { n: r.n }))
+      })
       return lines
     },
     /** 选的自助类型有没有儿童价档；没有档位的（常见的是火锅）和单点都能填儿童 */
