@@ -2,7 +2,7 @@ import Swal from 'sweetalert2'
 import router from '../router'
 import hillo from 'hillo'
 import i18n from '../i18n'
-import GlobalConfig from './LocalGlobalSettings'
+import GlobalConfig, { storeHost, storeOrigin } from './LocalGlobalSettings'
 import store from './../store'
 import { clearAllTimer } from '@/oldjs/Timer'
 import dayjs from 'dayjs'
@@ -17,7 +17,7 @@ const TOASTTIME = 700
 export const consumeTypeList = []
 
 export function tryToReport () {
-  getData(Config.Protocol + Config.Base + '/PHP/AccessLog.php?op=reportStatus')
+  getData(storeOrigin() + '/PHP/AccessLog.php?op=reportStatus')
     .then(res => {
       if (res.status === 'good') {
         // console.info('reportGood', res)
@@ -301,7 +301,7 @@ export function toManage () {
   oldJumpTo('admin/index.html', {
     DeviceId: GlobalConfig.DeviceId,
     lang: GlobalConfig.lang,
-    Base: GlobalConfig.Base
+    Base: storeHost()
   })
 }
 

@@ -13,12 +13,30 @@ let GlobalConfig = Object.assign({}, defaultConfig, fix)
 
 export let NeededKeys = []
 
+/**
+ * 门店后端地址（协议 + 主机，不带结尾斜杠），所有拼门店地址的地方都用它：
+ * - Base 已经带了 http:// 或 https://：原样用，不再加前缀（以前会拼成 http://https//…）；
+ * - 不带协议：页面是 https（线上 app.aaden.io）就用 https，否则照旧 http（桌面版 app://、本机 http、局域网都不变）。
+ * https 页面上 Base 是局域网 IP 时本来就连不了（证书 / 混合内容），这里不特殊处理
+ */
+export function storeOrigin (base = GlobalConfig.Base) {
+  const b = String(base ?? '').trim().replace(/\/+$/, '')
+  if (/^https?:\/\//i.test(b)) return b
+  const https = typeof location !== 'undefined' && location.protocol === 'https:'
+  return (https ? 'https://' : 'http://') + b
+}
+
+/** Base 去掉协议和结尾斜杠，给只要主机名的地方（传给后台页面的 ?Base=） */
+export function storeHost (base = GlobalConfig.Base) {
+  return String(base ?? '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+}
+
 export async function loadConfig () {
   try {
     GlobalConfig = Object.assign(GlobalConfig, await AadenBaseConfig(defaultConfig), fix)
     NeededKeys = GlobalConfig.neededKeys
     GlobalConfig.getBaseUrl = function () {
-      return (location.protocol === 'https' ? 'https' : 'http') + '://' + GlobalConfig.Base + '/'
+      return storeOrigin() + '/'
     }
     hillo.initial(GlobalConfig.getBaseUrl() + 'PHP/')
     GlobalConfig.startUpTimestamp = dayjs().utcOffset()

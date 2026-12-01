@@ -787,7 +787,7 @@ export default {
       }, 1000 * 10)
     },
     photoPath (item) {
-      return location.protocol + '//' + GlobalConfig.Base + '/Resource/servantImg/' + (item ?? '')
+      return GlobalConfig.getBaseUrl() + 'Resource/servantImg/' + (item ?? '')
     },
     /** 有没有照片文件名（带扩展名）。门店里没传过照片的服务员这一列是 NULL，按没有照片用默认头像（POS-1132） */
     checkStaffPhoto (item) {
