@@ -740,9 +740,14 @@ export default {
      * 等着的一轮按确认人数的每轮上限送几道、退几道（POS-1039）：云端和送单截额度同一个算法算好（queuedOutcomes，含额外送的锅底），
      * 这里按上限查表，自己不算；查不到（不会退、老云端）就不提示
      */
-    /** 逐档改人数（POS-1329）：桌还没开、选的自助类型有价格档 */
+    /**
+     * 逐档改人数（POS-1329）：桌还没开、选的自助类型成人档或儿童档不止一个（比如成人、13–18 岁都是成人档）。
+     * 一个成人档 + 最多一个儿童档的店照旧两行，和云端按成人、儿童落档一样，确认框不变
+     */
     byTier () {
-      return this.editable && !this.tableOpen && !!this.pickedType?.tiers?.length
+      const tiers = this.pickedType?.tiers ?? []
+      const many = tiers.filter(x => x.isForAdult).length > 1 || tiers.filter(x => !x.isForAdult).length > 1
+      return this.editable && !this.tableOpen && many
     },
     /**
      * 云端按人数给了预告（POS-1328，partyOutcomes）、选的人数又在表的范围内（partyMaxPeople）才用它，查不到 = 不退不超；
