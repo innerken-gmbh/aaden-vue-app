@@ -744,9 +744,13 @@ export default {
     byTier () {
       return this.editable && !this.tableOpen && !!this.pickedType?.tiers?.length
     },
-    /** 云端按人数给了预告（POS-1328，partyOutcomes）：有它就不看按上限的那张表 */
+    /**
+     * 云端按人数给了预告（POS-1328，partyOutcomes）、选的人数又在表的范围内（partyMaxPeople）才用它，查不到 = 不退不超；
+     * 老云端、云端没算出来（null）、人数超出范围时退回按上限的那张表（queuedOutcomes）
+     */
     byParty () {
-      return this.editable && !this.tableOpen && Array.isArray(this.pickedType?.partyOutcomes)
+      return this.editable && !this.tableOpen && Array.isArray(this.pickedType?.partyOutcomes) &&
+        this.partyCount <= (this.pickedType?.partyMaxPeople ?? 0)
     },
     /** 按现在选的成人、儿童查云端的预告；查不到 = 不退不超 */
     partyOutcome () {
@@ -948,6 +952,8 @@ export default {
       if (mode == null || mode === this.form.mode) return
       this.form.mode = mode
       this.touched.mode = true
+      // 切回自助：成人、儿童按档位人数重算（POS-1329）
+      this.syncTierParty()
     },
     setType (id) {
       this.form.consumeTypeId = id
