@@ -320,8 +320,44 @@
               <div class="text-body-2">{{ $t('DineOpenTypeLocked') }}</div>
             </v-alert>
 
+            <!-- 逐档改人数（POS-1329）：桌还没开、选的自助类型有价格档时每档一行（成人、13–18 岁、6–12 岁……），默认是客人逐档选的 -->
             <div
-                v-if="editable"
+                v-if="byTier"
+                class="mb-3 mt-2"
+                style="display: grid;grid-template-columns: 1fr 1fr;grid-gap: 16px"
+            >
+              <div
+                  v-for="tier in pickedType.tiers"
+                  :key="'tier-' + tier.dishId"
+              >
+                <div class="text-subtitle-2 mb-1">
+                  {{ tier.name }}
+                  <span
+                      v-if="tier.roundDishCount > 0"
+                      class="text-caption grey--text"
+                  >· {{ $t('DineOpenTierDishes', { count: tier.roundDishCount }) }}</span>
+                </div>
+                <div class="d-flex align-center">
+                  <v-btn
+                      icon
+                      outlined
+                      @click="setTier(tier.dishId, tierCount(tier.dishId) - 1)"
+                  >
+                    <v-icon>mdi-minus</v-icon>
+                  </v-btn>
+                  <div class="text-h6 mx-4">{{ tierCount(tier.dishId) }}</div>
+                  <v-btn
+                      icon
+                      outlined
+                      @click="setTier(tier.dishId, tierCount(tier.dishId) + 1)"
+                  >
+                    <v-icon>mdi-plus</v-icon>
+                  </v-btn>
+                </div>
+              </div>
+            </div>
+            <div
+                v-else-if="editable"
                 class="mb-3 mt-2"
                 style="display: grid;grid-template-columns: 1fr 1fr;grid-gap: 16px"
             >
@@ -377,6 +413,15 @@
                 text
                 type="warning"
             >{{ $t(queuedRefusalKey) }}
+            </v-alert>
+            <!-- 按确认的人数预告（POS-1328）：等着的一轮退回几道（额度和限量菜，客人页列出菜名）、客人购物车超出几道（不替客人删，客人页提示删掉） -->
+            <v-alert
+                v-if="partyOutcome"
+                class="mb-3"
+                dense
+                text
+                type="warning"
+            >{{ partyOutcomeText }}
             </v-alert>
             <!-- 等着的一轮按确认的人数算额度，超出的退回客人购物车（POS-897 / POS-902） -->
             <v-alert
@@ -540,6 +585,8 @@ export default {
     // 确认结果未知（超时、断网）后重拉列表看到的这一桌：checking / waiting / tableOpen / gone / failed（POS-1064）
     recheckState: null,
     form: { mode: 'A_LA_CARTE', consumeTypeId: null, adults: 1, children: 0 },
+    // 逐档改的人数（POS-1329）：类型 id → 价格档 dishId → 人数，服务员动过的才有
+    tierEdits: {},
     // 服务员动过哪几项：已开的桌只传动过的（POS-901），没动的云端沿用门店现在的，不把收银机刚改的又改回去
     touched: { mode: false, type: false, party: false }
   }),
@@ -693,7 +740,30 @@ export default {
      * 等着的一轮按确认人数的每轮上限送几道、退几道（POS-1039）：云端和送单截额度同一个算法算好（queuedOutcomes，含额外送的锅底），
      * 这里按上限查表，自己不算；查不到（不会退、老云端）就不提示
      */
+    /** 逐档改人数（POS-1329）：桌还没开、选的自助类型有价格档 */
+    byTier () {
+      return this.editable && !this.tableOpen && !!this.pickedType?.tiers?.length
+    },
+    /** 云端按人数给了预告（POS-1328，partyOutcomes）：有它就不看按上限的那张表 */
+    byParty () {
+      return this.editable && !this.tableOpen && Array.isArray(this.pickedType?.partyOutcomes)
+    },
+    /** 按现在选的成人、儿童查云端的预告；查不到 = 不退不超 */
+    partyOutcome () {
+      if (!this.byParty) return null
+      const o = this.pickedType.partyOutcomes.find(x => x.adults === this.form.adults && x.children === this.partyChildren) ?? null
+      return o && (Number(o.back) > 0 || Number(o.cartOver) > 0) ? o : null
+    },
+    partyOutcomeText () {
+      const o = this.partyOutcome
+      if (!o) return ''
+      return [
+        o.back > 0 ? this.$t('DineOpenOverQuota', { people: this.partyCount, send: o.send, back: o.back }) : null,
+        o.cartOver > 0 ? this.$t('DineOpenCartOver', { count: o.cartOver }) : null
+      ].filter(Boolean).join(' · ')
+    },
     queuedOutcome () {
+      if (this.byParty) return null
       if (!this.editable || !this.pickedType || this.freePerRound <= 0) return null
       const outcome = (this.pickedType.queuedOutcomes ?? []).find(o => o.limit === this.freePerRound) ?? null
       // 一道都不退（back=0）就不用提示（POS-1133）
@@ -882,10 +952,43 @@ export default {
     setType (id) {
       this.form.consumeTypeId = id
       this.touched.type = true
+      this.syncTierParty()
     },
     setParty (key, value) {
       this.form[key] = Math.max(0, value)
       this.touched.party = true
+    },
+    /**
+     * 这一档现在几位：服务员改过的，不然是客人逐档选的（同一个类型），再不然按客人的成人、儿童落到第一个成人档、第一个儿童档（和云端 tiersFor 一样）
+     */
+    tierCount (dishId) {
+      const t = this.pickedType
+      if (!t) return 0
+      const edited = this.tierEdits[t.id]
+      if (edited && edited[dishId] != null) return edited[dishId]
+      const d = this.detail ?? {}
+      if (d.tiers?.length && d.consumeTypeId === t.id && d.tiers.every(x => t.tiers.some(y => y.dishId === x.dishId))) {
+        return d.tiers.find(x => x.dishId === dishId)?.count ?? 0
+      }
+      const adult = t.tiers.find(x => x.isForAdult)
+      const child = t.tiers.find(x => !x.isForAdult)
+      return (adult?.dishId === dishId ? d.adults ?? 0 : 0) + (child?.dishId === dishId ? d.children ?? 0 : 0)
+    },
+    /** 档位的人数合成成人、儿童写回表单：额度、预告、确认都按它 */
+    syncTierParty () {
+      const t = this.pickedType
+      if (!this.byTier || !t) return
+      this.form.adults = t.tiers.filter(x => x.isForAdult).reduce((n, x) => n + this.tierCount(x.dishId), 0)
+      this.form.children = t.tiers.filter(x => !x.isForAdult).reduce((n, x) => n + this.tierCount(x.dishId), 0)
+    },
+    setTier (dishId, value) {
+      const t = this.pickedType
+      if (!t) return
+      const counts = Object.fromEntries(t.tiers.map(x => [x.dishId, this.tierCount(x.dishId)]))
+      counts[dishId] = Math.max(0, value)
+      this.tierEdits = { ...this.tierEdits, [t.id]: counts }
+      this.touched.party = true
+      this.syncTierParty()
     },
     async start (target) {
       const seq = ++this.seq
@@ -898,6 +1001,7 @@ export default {
       this.recheckState = null
       this.loading = true
       this.touched = { mode: false, type: false, party: false }
+      this.tierEdits = {}
       this.form = { mode: target.mode || 'A_LA_CARTE', consumeTypeId: target.consumeTypeId, adults: target.adults, children: target.children }
       try {
         const pw = await popAuthorize('')
@@ -916,6 +1020,7 @@ export default {
         }
         this.detail = detail
         this.form = this.initialForm(detail)
+        this.syncTierParty()
       } catch (e) {
         if (seq !== this.seq) return
         // 还没拿到密码就出错：确认框跟着 pw 显示，不关掉的话请求挂着却什么都看不见
@@ -969,12 +1074,17 @@ export default {
         }
         return fields
       }
-      return {
+      const fields = {
         mode: this.form.mode,
         consumeTypeId: buffet ? this.form.consumeTypeId : null,
         adults: this.form.adults,
         children: this.partyChildren
       }
+      // 逐档的人数（POS-1329）：云端按它开桌；老云端不认这个字段，照成人、儿童
+      if (buffet && this.byTier) {
+        fields.tiers = this.pickedType.tiers.map(x => ({ dishId: x.dishId, count: this.tierCount(x.dishId) })).filter(x => x.count > 0)
+      }
+      return fields
     },
     async open () {
       const target = this.dineOpenTarget
