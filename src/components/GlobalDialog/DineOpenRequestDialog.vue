@@ -761,7 +761,11 @@ export default {
     partyOutcome () {
       if (!this.byParty) return null
       const o = this.pickedType.partyOutcomes.find(x => x.adults === this.form.adults && x.children === this.partyChildren) ?? null
-      return o && (Number(o.back) > 0 || Number(o.cartOver) > 0) ? o : null
+      if (!o) return null
+      // 这一轮整批退回（锅底规则）或整轮送不了时，上面已经按整轮说了；云端算 partyOutcomes 不看这些，再说「送几道、退几道」就互相矛盾，只留购物车超出
+      const wholeRound = !!this.queuedRefusal || this.queuedFailedRounds.length > 0
+      const shown = { ...o, back: wholeRound ? 0 : Number(o.back) || 0, cartOver: Number(o.cartOver) || 0 }
+      return shown.back > 0 || shown.cartOver > 0 ? shown : null
     },
     partyOutcomeText () {
       const o = this.partyOutcome
@@ -978,6 +982,12 @@ export default {
       const edited = this.tierEdits[t.id]
       if (edited && edited[dishId] != null) return edited[dishId]
       const d = this.detail ?? {}
+      // 服务员已经改过人数（别的类型、单点下改的）：按现在表单的成人、儿童落档，不退回客人原来选的
+      if (this.touched.party) {
+        const a = t.tiers.find(x => x.isForAdult)
+        const c = t.tiers.find(x => !x.isForAdult)
+        return (a?.dishId === dishId ? this.form.adults ?? 0 : 0) + (c?.dishId === dishId ? this.form.children ?? 0 : 0)
+      }
       if (d.tiers?.length && d.consumeTypeId === t.id && d.tiers.every(x => t.tiers.some(y => y.dishId === x.dishId))) {
         return d.tiers.find(x => x.dishId === dishId)?.count ?? 0
       }
