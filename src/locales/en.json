@@ -1079,5 +1079,10 @@
   "PosPromoDishUnsynced": "Cloud price differs – discount adjusted to the till price",
   "PosPromoNoDishDiscount": "Items at a promotion price cannot be discounted again",
   "PosPromoDishDiscountSkipped": "Items at a promotion price are skipped; the discount applies to the other items only",
-  "PosPromoNoPromotion": "Not in a promotion"
+  "PosPromoNoPromotion": "Not in a promotion",
+  "SplitBillDiscount": "Split bill discount",
+  "SplitBillDiscountTips": "Only for the items split off: amount + $ takes euros off, number + % gives a percentage. 0 + $ = no discount for this part. The main bill discount stays.",
+  "SplitDiscountInvalid": "Invalid split bill discount (e.g. 5 or 10%, at most 100%)",
+  "SplitDiscountExceedsSplitTotal": "The discount cannot be more than the split bill total",
+  "MainDiscountExceedsRemaining": "The main bill discount is more than the remaining items. Change the main bill discount first."
 }
