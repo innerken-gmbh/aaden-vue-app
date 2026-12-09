@@ -978,6 +978,8 @@
   "DineOpenGuestType": "Guest picked {name}",
   "DineOpenHolidayPrice": "Holiday price today: {name}",
   "DineOpenOverQuota": "Counted for the confirmed {people} guests: this round {send} dish(es) go out, {back} over the limit go back to the guest's cart",
+  "DineOpenTierDishes": "{count} dishes per person & round",
+  "DineOpenCartOver": "The guest's cart is then {count} dish(es) over – the guest has to remove them",
   "DineOpenQueuedRefused_DINE_HOTPOT_ONE_ONLY": "This whole round goes back to the guest's cart: one broth per table. The guest has to remove one first",
   "DineOpenQueuedRefused_DINE_HOTPOT_INCOMPLETE": "This whole round goes back to the guest's cart: the broth isn't fully chosen. The guest has to choose it again",
   "DineOpenQueuedRefused_DINE_HOTPOT_ALREADY_ORDERED": "This whole round goes back to the guest's cart: the table already has a broth. The guest has to remove the broth and order again",
