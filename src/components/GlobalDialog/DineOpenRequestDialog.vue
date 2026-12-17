@@ -71,6 +71,15 @@
                     @click="REJECT_DINE_REQUEST(r)"
                 >{{ $t('DineOpenReject') }}
                 </v-btn>
+                <!-- 只开桌（POS-883，原来在点桌弹的三选一里，POS-1490 挪到这里）：不要密码、不占码，照常进桌开单，请求继续挂着，之后在单页顶上确认 -->
+                <v-btn
+                    v-if="!r.open"
+                    class="ml-2"
+                    outlined
+                    small
+                    @click="openOnly(r)"
+                >{{ $t('DineOpenOpenOnlyShort') }}
+                </v-btn>
                 <v-btn
                     class="ml-2"
                     color="primary"
@@ -445,15 +454,6 @@
                 @click="REJECT_DINE_REQUEST(dineOpenTarget)"
             >{{ $t('DineOpenReject') }}
             </v-btn>
-            <!-- 只开桌（POS-883，原来在三选一里）：照常进桌开单，请求继续挂着，之后在单页顶上确认；已经在单页上时不用 -->
-            <v-btn
-                v-if="!tableOpen && $route.name !== 'table'"
-                :disabled="busy"
-                class="ml-2"
-                text
-                @click="openOnly"
-            >{{ $t('DineOpenOpenOnlyShort') }}
-            </v-btn>
             <v-spacer/>
             <v-btn
                 :disabled="busy || loading || !canOpen"
@@ -518,7 +518,7 @@ const MESSAGE_TEXT = {
  * 扫码点餐 / 堂食版的开桌请求（POS-275，POS-883 跟云端 POS-897 / 899 / 901 / 902 对齐）。挂在 App 上：
  * - 每秒的任务队列里按云端给的 nextPollSeconds 拉列表（有堂食的店 3 秒，没有的 5 分钟），带 openTables=1，已开桌上挂着的请求也要；
  *   有新请求时响一声，按会话算，桌开了（请求从「待开桌」挪到「已开桌」）不再响；
- * - 列表分「待开桌」和「已开桌 · 待确认」两组；点没开、挂着请求的桌直接弹确认框（POS-1490）；
+ * - 列表分「待开桌」和「已开桌 · 待确认」两组；点没开、挂着请求的桌直接弹确认框（POS-1490），「只开桌」在列表里；
  * - 确认框：打开时用服务员密码占住这一桌（带 adjust，已开的桌云端现读门店），确认开桌或拒绝；
  *   确认都顺利时关框、顶上提示一下，有退回、没送出、改单没成等要看的才在框里写结果（POS-1490）。
  * 服务员密码按这台收银机的规矩取（popAuthorize：关了「用密码」就是默认服务员，开着就弹 PIN）。
@@ -531,6 +531,9 @@ export default {
     polling: null,
     // 上一次拉列表成功了：dineOpenRequests 是云端现在的样子（失败时列表清空，不能拿来判断请求还在不在）
     listOk: false,
+    // 这次打开确认框的时间，和已经发过确认的那一次（seq）：确认结果未知后重试时不再按列表预检（POS-1490 审查）
+    openedAt: 0,
+    confirmSentSeq: -1,
     audio: null,
     seen: new Set(),
     pw: null,
@@ -862,7 +865,7 @@ export default {
       } catch (e) {
         this.pollReporter.failed(e?.code)
         // 拿不到设备号或云端连不上：一分钟后再试，不打扰收银。
-        // 清掉旧列表：不然断网时点有角标的桌还会被拦到三选一里
+        // 清掉旧列表：不然断网时点有角标的桌还会被拦到确认框里
         // adjustments 留着上一次的：清掉会把「门店还在处理」当成处理完了，人工核对的红条也会跟着没了
         this.SET_DINE_OPEN_REQUESTS([])
         this.listOk = false
@@ -915,11 +918,10 @@ export default {
       if (r.claimedBy) parts.push(this.$t('DineOpenClaimedBy', { name: r.claimedBy }))
       return parts.join(' · ')
     },
-    /** 确认框里的「只开桌」：放开占用、关框，照常进桌开单，请求继续挂着，之后在单页顶上确认 */
-    openOnly () {
-      const tableName = this.dineOpenTarget?.tableName
-      this.close()
-      if (tableName) openOrEnterTable(tableName)
+    /** 列表里的「只开桌」：不要密码、不占码，照常进桌开单，请求继续挂着，之后在单页顶上确认（和原来三选一里的一样） */
+    openOnly (r) {
+      this.SHOW_DINE_OPEN_LIST(false)
+      openOrEnterTable(r.tableName)
     },
     setMode (mode) {
       if (mode == null || mode === this.form.mode) return
@@ -977,6 +979,7 @@ export default {
     },
     async start (target) {
       const seq = ++this.seq
+      this.openedAt = Date.now()
       // 确认框跟着 pw 显示：先清掉上一桌的，等这一桌的密码
       this.pw = null
       this.detail = null
@@ -1016,7 +1019,8 @@ export default {
         // 请求已经没了、或者桌已经开了（比如别的设备、跑堂手机刚确认过）：框里什么都做不了，提示一下关掉，不重复开（POS-1490）
         const { gone, messageKey } = dineOpenErrorOf(e)
         if (gone || messageKey === 'dineOpen.alreadyOpen') {
-          toast(this.describe(e), null, 'warning', 3000)
+          toast(this.describe(e, target), null, 'warning', 3000)
+          this.HIDE_DINE_REQUEST(target.sessionId)
           this.close()
           this.nextPollAt = 0
           return
@@ -1082,14 +1086,17 @@ export default {
     async open () {
       const target = this.dineOpenTarget
       const seq = this.seq
-      // 框开着的时候这个请求已经在别的设备（另一台收银机、跑堂手机）上确认或拒绝了，最新的列表里没有了：
-      // 提示一下关掉，不再确认（POS-1490）。云端重复确认本来也不会再开一次，只是那样提示的是「已开桌」，看不出是别处开的
-      if (this.listOk && !this.dineOpenRequests.some(r => r.sessionId === target.sessionId)) {
-        toast(this.$t('DineOpenHandledElsewhere', { table: target.tableName }), null, 'warning', 4000)
+      // 框开着的时候这个请求已经在别的设备（另一台收银机、跑堂手机）上确认、拒绝了，或者没了：提示一下关掉，不再确认（POS-1490）。
+      // 这次打开框已经发过确认（结果未知、在重查）时不预检：请求可能就是被这次确认带走的，要再调一次确认拿云端的原结果（退回、没送出等）
+      const elsewhere = this.listOk && this.confirmSentSeq !== seq && !this.recheckState ? this.handledElsewhere(target) : null
+      if (elsewhere) {
+        toast(this.$t(elsewhere, { table: target.tableName }), null, 'warning', 4000)
+        this.HIDE_DINE_REQUEST(target.sessionId)
         this.close()
         this.nextPollAt = 0
         return
       }
+      this.confirmSentSeq = seq
       this.busy = true
       this.error = ''
       this.recheckState = null
@@ -1113,6 +1120,19 @@ export default {
       } finally {
         this.busy = false
       }
+    },
+    /**
+     * 按最新列表看这个请求是不是在别处处理了（POS-1490），返回提示的文案键，没有就是 null：
+     * - 还在列表里、但打开框以后带上了 rejectedAt（请求还挂着时云端只记拒绝时间）→ 已被拒绝；
+     * - 不在列表里：这一桌本来就开着，或者打开框以后读到的收银机桌台显示已开 → 已开桌；
+     *   否则 → 已经不在了。常见的拒绝会清掉请求、列表里直接没了，和过期、结账分不开，文案里一起说
+     */
+    handledElsewhere (target) {
+      const live = this.dineOpenRequests.find(r => r.sessionId === target.sessionId)
+      if (live) return live.rejectedAt && live.rejectedAt !== target.rejectedAt ? 'DineOpenElsewhereRejected' : null
+      const tables = this.$store.state.dinePosTables
+      const opened = target.open || (tables.at > this.openedAt && tables.inUse[target.tableName] === true)
+      return opened ? 'DineOpenElsewhereOpened' : 'DineOpenElsewhereGone'
     },
     /**
      * 确认结果里有要收银员看的（POS-1490）：整轮退回、退回或没送的菜、没送出的轮、改单没改成、要人工核对、门店还在改单。
