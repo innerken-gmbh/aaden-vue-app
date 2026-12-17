@@ -120,7 +120,7 @@ export default {
     posBusy () {
       const s = this.$store.state
       return this.$route?.name === 'table' || !!s.showCheckoutDialog || !!s.showOrderAcceptDialog ||
-        !!s.pinDialogShow || !!s.dineOpenTarget || !!s.dineOpenChoice || !!s.dineOpenRejectTarget || this.confirm
+        !!s.pinDialogShow || !!s.dineOpenTarget || !!s.dineOpenRejectTarget || this.confirm
     }
   }
 }
