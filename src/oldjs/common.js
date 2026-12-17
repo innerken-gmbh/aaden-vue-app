@@ -174,12 +174,13 @@ export function showConfirmAsyn (str, title = i18n.t('AreYouSure')) {
   })
 }
 
-export function toast (str = 'Ok', callback, type) {
+/** timer：显示多久（毫秒），不传是平常的短提示 */
+export function toast (str = 'Ok', callback, type, timer = TOASTTIME) {
   const Toast = Swal.mixin({
     toast: true,
     position: 'top',
     showConfirmButton: false,
-    timer: TOASTTIME,
+    timer,
     timerProgressBar: true,
     onOpen: (toast) => {
       toast.addEventListener('mouseenter', Swal.stopTimer)
