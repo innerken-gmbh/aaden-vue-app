@@ -85,6 +85,15 @@ export default {
     // 选中的行里有几行是活动行：单菜打折不打它们（POS-1131），框里提示一句
     skippedPromoCount: {
       default: 0
+    },
+    // 分单时给分出去的部分整单打折（POS-1258）：只把折扣串交回去（split-discount 事件），不发请求，结账时一起传给门店
+    splitMode: {
+      type: Boolean,
+      default: false
+    },
+    // 分单打折打开时先填上的折扣（主单是百分比时就是它，店员可以改）
+    initialDiscountStr: {
+      default: ''
     }
   },
   data: function () {
@@ -151,9 +160,14 @@ export default {
         discountStr = this.localDiscountStr + (this.localDiscountType === 1 ? 'p' : '')
       }
       const discountPattern = /^([0-9]+(\.[0-9]+)?)?((p)+([kg])?)?$/
-      const priceBefore = this.dishesItems.length === 0 ? this.totalPriceWithSingle : this.totalPriceWithDiscount
+      // 分单打折：按分出去这几道菜的原价合计算，不带主单的折扣
+      const priceBefore = this.splitMode
+        ? sum(this.dishesItems.map(it => parseFloat(it.price) * it.count))
+        : (this.dishesItems.length === 0 ? this.totalPriceWithSingle : this.totalPriceWithDiscount)
       let priceAfter = priceBefore
-      if (this.dishesItems.length > 0) {
+      if (this.splitMode) {
+        priceAfter = DishDocker.calculatePriceWithDiscount(priceBefore, discountStr)
+      } else if (this.dishesItems.length > 0) {
         const subPrice = sum(this.dishesItems.map(it => DishDocker.calculateDiscountPrice(it.count *
             parseFloat(it.price), discountStr)))
         priceAfter = priceBefore - subPrice
@@ -166,7 +180,12 @@ export default {
       }
       const realSubmitDiscount = async () => {
         await this.addNewPredefinedDiscount(discountStr)
-        await this.sendDiscount(discountStr)
+        if (this.splitMode) {
+          this.$emit('split-discount', discountStr)
+          this.realShow = false
+        } else {
+          await this.sendDiscount(discountStr)
+        }
         this.localDiscountStr = ''
         this.localDiscountType = 0
       }
@@ -217,6 +236,12 @@ export default {
       }
       this.localDiscountStr = ''
       this.localDiscountType = 0
+      // 分单打折：先填上继承来的百分比或上次设的值，店员按 % / $ 确认或改
+      const initial = String(this.initialDiscountStr ?? '')
+      if (val && this.splitMode && initial !== '') {
+        this.localDiscountStr = initial.replace(/p.*$/, '')
+        this.localDiscountType = initial.includes('p') ? 1 : 0
+      }
     }
   },
   computed: {
@@ -225,7 +250,7 @@ export default {
      * 两行都放在输入框自己的提示区里（error-count 跟着行数，不然 Vuetify 只显示第一条）
      */
     inputTips () {
-      const tips = [this.$t('CashDiscountUseTips')]
+      const tips = [this.$t(this.splitMode ? 'SplitBillDiscountTips' : 'CashDiscountUseTips')]
       if (this.useDishesDiscount && this.skippedPromoCount > 0) tips.push(this.$t('PosPromoDishDiscountSkipped'))
       return tips
     },
