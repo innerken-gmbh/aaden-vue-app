@@ -676,7 +676,7 @@
   "DineOpenTableOpenPayingHint": "Ein Gast bezahlt gerade online. Personen und Art bleiben wie an der Kasse – nach dem Bezahlen an der Kasse ändern.",
   "DineOpenTableOpenReadOnlyHint": "Personen und Art wie an der Kasse – diese Kasse übernimmt Änderungen von hier noch nicht, bitte zuerst an der Kasse ändern. Beim Bestätigen kommen die Handys des Gastes an den Tisch und die wartende Runde geht raus.",
   "DineOpenEarlierAdjustPending": "Eine frühere Änderung an diesem Tisch wird von der Kasse noch verarbeitet",
-  "DineOpenTypeLocked": "Am Tisch wurde schon bestellt. Die Art bleibt wie an der Kasse – bitte zuerst dort ändern. Personen kannst du hier anpassen.",
+  "DineOpenTypeLocked": "Am Tisch wurde schon bestellt. Die Art bleibt wie an der Kasse – bitte zuerst dort ändern. Personen können Sie hier anpassen.",
   "DineOpenGuestBuffet": "Der Gast hat Buffet gewählt",
   "DineOpenGuestAlaCarte": "Der Gast hat à la carte gewählt",
   "DineOpenGuestType": "Gast: {name}",
