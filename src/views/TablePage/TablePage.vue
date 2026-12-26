@@ -362,7 +362,7 @@
                 </div>
                 <div class="pa-2">
                   <v-btn
-                      :disabled="consumeTypeStatusId <= 1"
+                      :disabled="consumeTypeStatusId <= 1 || splitDiscountLoading"
                       block
                       color="warning lighten-4 black--text"
                       elevation="0"
