@@ -37,7 +37,8 @@ export async function checkout (checkoutInfo) {
       tableId,
       dishes,
       password,
-      checkOutType
+      checkOutType,
+      splitDiscountStr
     } = checkoutInfo
     const print = parseInt(billType)
     let withTitle = 0
@@ -62,6 +63,10 @@ export async function checkout (checkoutInfo) {
     }
     if (paymentLog.length > 0) {
       checkOutData.paymentLog = JSON.stringify(paymentLog)
+    }
+    // 分单时给分出去的部分单独打的折扣（POS-1258）：只有店员设了才传，没设就和原来一样由门店按主单折扣继承 / 分摊
+    if (checkOutType === 'splitOrder' && splitDiscountStr != null) {
+      checkOutData.splitDiscountStr = splitDiscountStr
     }
     if (GlobalConfig.overrideCardTerminalIp && paymentLog.some(it => parseInt(it.id) === 2)) {
       IKUtils.showLoading()

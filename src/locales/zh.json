@@ -787,5 +787,15 @@
   "PosPromoDishUnsynced": "云端菜价和本机不一致，减额已按本机价调整",
   "PosPromoNoDishDiscount": "活动价的菜不能再单独打折",
   "PosPromoDishDiscountSkipped": "活动价的菜已跳过，折扣只打在其他菜上",
-  "PosPromoNoPromotion": "未参加活动"
+  "PosPromoNoPromotion": "未参加活动",
+  "SplitBillDiscount": "分单整单折扣",
+  "SplitBillDiscountTips": "只算这次分出去的菜：输入金额按 $ 是减多少欧元，按 % 是减百分之几；输入 0 按 $ 是这部分不打折。主单的折扣不变。留空按 $ 或 % 是取消。",
+  "SplitDiscountInvalid": "分单折扣格式不对（例如 5 或 10%，百分比不能超过 100）",
+  "SplitDiscountExceedsSplitTotal": "分单折扣不能超过分出去这部分的总额",
+  "MainDiscountExceedsRemaining": "主单的折扣比剩下的菜还多，请先改主单折扣再分单",
+  "SplitDiscountAllDishes": "菜已全部分出去，请取消分单折扣，改用整单折扣",
+  "SplitDiscountNegativeTotal": "抵扣的金额比分出去的菜还多，不能再用分单折扣，请取消分单折扣或多选几道菜",
+  "SplitDiscountDishUnknown": "菜品信息没读到，算不准分单折扣，请重试；还不行就取消分单折扣",
+  "SplitDiscountNoDrinks": "（不含酒水）",
+  "SplitDiscountDrinksOnly": "（仅酒水）"
 }

@@ -141,7 +141,7 @@
                     v-if="cartListModel.list.length === 0"
                     :click-callback="addToSplit"
                     :default-expand="cartListModel.list.length === 0"
-                    :discount-ratio="discountRatio"
+                    :discount-ratio="mainListDiscountRatio"
                     :dish-list-model="orderListModel"
                     :source-marks="sourceMarks"
                     :title="$t('DishesInBasket')"
@@ -167,6 +167,7 @@
                         elevation="0"
                         icon
                         v-if="showDiscountBtn"
+                        :disabled="splitDiscountSupported && splitOrderListModel.list.length > 0"
                         @click="discountShow"
                     >
                       <v-icon>mdi-sale</v-icon>
@@ -308,6 +309,14 @@
                 @click="dishesSetDiscount()"
             ></nav-button>
             <nav-button
+                v-if="showDiscountBtn && splitDiscountSupported"
+                color="deep-orange darken-2"
+                icon="mdi-ticket-percent"
+                text="SplitBillDiscount"
+                :loading="splitDiscountLoading"
+                @click="splitSetDiscount()"
+            ></nav-button>
+            <nav-button
                 color="indigo"
                 icon="mdi-inbox-arrow-up"
                 text="tableChange"
@@ -328,16 +337,32 @@
             <dish-card-list
                 :click-callback="removeFromSplitOrder"
                 :default-expand="true"
-                :discount-ratio="discountRatio"
+                :discount-ratio="splitDiscountStr != null ? 0 : discountRatio"
                 :dish-list-model="splitOrderListModel"
                 :title="$t('operation')"
                 class="flex-grow-1"
                 extra-height="48px"
             >
               <template v-slot:default="{ total }">
+                <div
+                    v-if="splitDiscountStr != null"
+                    class="px-4 pt-2 d-flex align-center text-body-2"
+                >
+                  <span class="text-truncate">{{ $t('SplitBillDiscount') }}</span>
+                  <v-spacer/>
+                  <b class="mr-1">{{ splitDiscountLabel(splitDiscountStr) }}</b>
+                  <v-btn
+                      icon
+                      small
+                      :title="$t('Cancel')"
+                      @click="setSplitDiscount(null)"
+                  >
+                    <v-icon small>mdi-close</v-icon>
+                  </v-btn>
+                </div>
                 <div class="pa-2">
                   <v-btn
-                      :disabled="consumeTypeStatusId <= 1"
+                      :disabled="consumeTypeStatusId <= 1 || splitDiscountLoading"
                       block
                       color="warning lighten-4 black--text"
                       elevation="0"
@@ -351,7 +376,14 @@
                         size="28"
                     >mdi-receipt-text-plus
                     </v-icon>
-                    <span class="text-h5">{{ total | priceDisplay }}</span>
+                    <span
+                        v-if="splitDiscountStr != null && splitPayTotal == null"
+                        class="text-h5"
+                    >—</span>
+                    <span
+                        v-else
+                        class="text-h5"
+                    >{{ (splitDiscountStr != null ? splitPayTotal : total) | priceDisplay }}</span>
                   </v-btn>
                 </div>
               </template>
@@ -512,6 +544,9 @@
         :total-price="totalPrice"
         :total-price-without-any-discount="orderListModel.list"
         :useDishesDiscount="useDishesDiscount"
+        :split-mode="splitDiscountMode"
+        :initial-discount-str="splitDiscountInitial"
+        :submit-split-discount="setSplitDiscount"
         @visibility-changed="(val) => (this.discountModelShow = val)"
     />
 
@@ -720,6 +755,8 @@ import {
   setUuidInFirebase
 } from '@/api/customerDiaplay'
 import { round } from 'lodash-es'
+import { isSplitDiscountSupported, loadDishFlags, splitDiscountLabel } from '@/api/splitDiscount'
+import { calcBill, splitDiscountProblem } from '@/views/TablePage/splitDiscountMath'
 import router from '@/router'
 import { clearGlobalCart, getActiveCodes } from '@/api/scanQr'
 import LoadingProvider from '@/views/Widget/LoadingProvider.vue'
@@ -823,6 +860,15 @@ export default {
       currentView: 'Menu',
       discountRatio: 1,
       discountStr: null,
+      // 分单时给分出去的部分单独打的折扣（POS-1258）：null = 没设，结账时不传，门店照旧按主单折扣继承 / 分摊
+      splitDiscountStr: null,
+      splitDiscountMode: false,
+      splitDiscountSupported: false,
+      splitDiscountLoading: false,
+      // 菜品表上的押金 / 定金标记，开分单折扣框时读（loadDishFlags）
+      dishFlags: null,
+      // 这次分单折扣已经放行到多大的比例（大额折扣要老板密码）
+      splitDiscountRatioOk: 0,
       overrideConsumeTypeId: null,
       dish: {},
       consumeTypeList: [],
@@ -982,6 +1028,7 @@ export default {
       } else {
         await optionalAuthorizeAsync('', false)
       }
+      this.splitDiscountMode = false
       this.discountModelShow = true
       this.useDishesDiscount = false
     },
@@ -1087,6 +1134,7 @@ export default {
       while (this.splitOrderListModel.list.length > 0) {
         this.removeFromSplitOrder(this.splitOrderListModel.list[0])
       }
+      this.splitDiscountStr = null
     },
     dishesSetDiscount: async function () {
       // 活动行（套餐、赠品、换购、分到满减的行）不能再单独打折（POS-1131）：全是活动行就不开折扣框
@@ -1097,8 +1145,55 @@ export default {
       }
       const password = await optionalAuthorizeAsync('', GlobalConfig.discountWithPassword === '1')
       if (password == null) return
+      this.splitDiscountMode = false
       this.discountModelShow = true
       this.useDishesDiscount = true
+    },
+    /** 给分出去的这部分整单打折（POS-1258）：折扣框只把折扣串交回来，结账时随分单一起传给门店 */
+    splitSetDiscount: async function () {
+      if (this.splitDiscountLoading) return
+      const password = await optionalAuthorizeAsync('', GlobalConfig.discountWithPassword === '1')
+      if (password == null) return
+      this.splitDiscountLoading = true
+      try {
+        this.dishFlags = await loadDishFlags()
+      } catch (e) {
+        console.log(e)
+        IKUtils.showError(this.$t('SplitDiscountDishUnknown'))
+        return
+      } finally {
+        this.splitDiscountLoading = false
+      }
+      // 等的时候把菜都放回去了：不开框
+      if (this.splitOrderListModel.list.length === 0) return
+      this.splitDiscountMode = true
+      this.useDishesDiscount = false
+      this.discountModelShow = true
+    },
+    splitDiscountLabel,
+    /** 设分单折扣（null = 取消）。算不出或超了就提示、不收，返回 false */
+    async setSplitDiscount (discountStr) {
+      if (discountStr != null) {
+        const split = this.splitOrderListModel.list
+        const problem = splitDiscountProblem({ split, discountStr, flags: this.dishFlags })
+        if (problem) {
+          IKUtils.showError(this.$t(problem))
+          return false
+        }
+        this.splitDiscountRatioOk = 0
+        if (!(await this.authorizeSplitRatio(calcBill(split, discountStr, this.dishFlags).ratio))) return false
+      }
+      this.splitDiscountStr = discountStr
+      return true
+    },
+    /** 大额折扣要老板密码：设折扣时查一次，付款前按当时分出去的菜再查，比例没超过已放行的就不重复问 */
+    async authorizeSplitRatio (ratio) {
+      const password = await optionalAuthorizeAsync('boss',
+        GlobalConfig.bigDiscountRatio > 0 && ratio > GlobalConfig.bigDiscountRatio && ratio > this.splitDiscountRatioOk + 1e-6,
+        '', true, this.id)
+      if (password == null) return false
+      this.splitDiscountRatioOk = Math.max(this.splitDiscountRatioOk, ratio)
+      return true
     },
     addToSplit: function (dish) {
       console.log(dish)
@@ -1241,6 +1336,7 @@ export default {
       this.overrideConsumeTypeId = null
       this.cartListModel.clear()
       this.removeAllFromSplitOrder()
+      isSplitDiscountSupported().then(ok => { this.splitDiscountSupported = ok })
       await this.getTableDetail()
       try {
         if (this.consumeTypeStatusId < 2 && this.consumeTypeId === 2) {
@@ -1279,15 +1375,14 @@ export default {
     async getTableDetail () {
       try {
         this.tableDetailInfo = await getCurrentOrderInfo(this.id)
+        // 每次读桌都重新赋值，不能留着上一桌的折扣
+        this.discountStr = this.tableDetailInfo?.order?.discountStr || null
         if (!this.tableDetailInfo.tableName && !this.tableDetailInfo.tableId) {
           await goHome()
           return
         }
         if (this.tableDetailInfo.isActive) {
           this.tableDetailInfo.consumeTypeName = findConsumeTypeById(this.tableDetailInfo.consumeTypeId).name
-          if (this.tableDetailInfo?.order?.discountStr) {
-            this.discountStr = this.tableDetailInfo.order.discountStr
-          }
         }
         this.refreshReservation()
         await this.getOrderedDish()
@@ -1404,7 +1499,12 @@ export default {
             ? this.orderListModel.list
             : this.splitOrderListModel.list)
         const includesEaDl = checkoutFactory.list.find(it => it.code === 'eaDl') ?? null
-        const priceTotal = round(checkoutFactory.total() * (1 - this.discountRatio), 2)
+        // 分单单独打折（POS-1258）：分出去的部分按自己的折扣、照门店的算法算；没设照旧按主单折扣比例
+        const splitDiscountStr = paymentType === 'splitOrder' ? this.splitDiscountStr : null
+        const splitTotal = splitDiscountStr != null
+          ? calcBill(checkoutFactory.list, splitDiscountStr, this.dishFlags).total
+          : null
+        const priceTotal = splitTotal ?? round(checkoutFactory.total() * (1 - this.discountRatio), 2)
         if (includesEaDl && priceTotal < 0) {
           this.showConfirmDialog = true
           this.confirmPromise = new Promise((resolve) => {
@@ -1427,7 +1527,7 @@ export default {
         }
         this.checkoutId = this.checkOutModel.list.map(it => it.code)
         const includesEaDp = this.checkOutModel.list.find(it => it.code === 'eaDp') ?? null
-        const currentPrice = round(this.checkOutModel.total * (1 - this.discountRatio), 2)
+        const currentPrice = splitTotal ?? round(this.checkOutModel.total * (1 - this.discountRatio), 2)
         // 待人工处理的线上付款（POS-1096）：结账键盘上出「线上付款」，预填客人已付的金额
         const checkoutInfo = await this.doCheckout({ amount: currentPrice, onlinePay: online.onlinePay })
         const shouldGoHome = paymentType === 'checkOut' && checkoutInfo.returnHome
@@ -1448,7 +1548,8 @@ export default {
           tableId: this.id,
           dishes: checkoutFactory.list,
           password: pw,
-          checkOutType: paymentType
+          checkOutType: paymentType,
+          splitDiscountStr
         }, checkoutInfo))
         // 订阅了 scanToOrder 时清一下 qr-cart，仅此而已：不阻塞结账/跳转，失败静默
         const tableNameForCart = this.tableDetailInfo?.tableName
@@ -1624,6 +1725,22 @@ export default {
       }
     },
     needSplitOrder: async function () {
+      // 设了分单折扣（POS-1258）：菜全分出去了、折扣超了、主单剩下的菜不够减主单的折扣，都先拦下，选的菜和折扣留着
+      if (this.splitDiscountStr != null) {
+        const split = this.splitOrderListModel.list
+        const problem = splitDiscountProblem({
+          split,
+          rest: this.orderListModel.list,
+          discountStr: this.splitDiscountStr,
+          mainDiscountStr: this.discountStr,
+          flags: this.dishFlags
+        })
+        if (problem) {
+          IKUtils.showError(this.$t(problem))
+          return
+        }
+        if (!(await this.authorizeSplitRatio(calcBill(split, this.splitDiscountStr, this.dishFlags).ratio))) return
+      }
       if (this.orderListModel.count() === 0) {
         this.orderListModel.loadTTDishList(this.splitOrderListModel.list)
         this.splitOrderListModel.clear()
@@ -1705,6 +1822,28 @@ export default {
     /** 单菜打折只打在没有活动的行上；整单打折照旧把选中的行原样传给折扣框 */
     discountDishes () {
       return this.useDishesDiscount ? this.selectedByPromo.plain : this.splitOrderListModel.list
+    },
+    /** 分单按钮上的金额（设了分单折扣时）：和门店算出的账单一样；现在不能这样分单（折扣超了等）就显示 —，不显示错的数 */
+    splitPayTotal () {
+      const query = { split: this.splitOrderListModel.list, discountStr: this.splitDiscountStr, flags: this.dishFlags }
+      return splitDiscountProblem(query) ? null : calcBill(query.split, query.discountStr, query.flags).total
+    },
+    /**
+     * 右边主单列表的折扣比例：设了分单折扣时主单的折扣全部留在剩下的菜上（12-04 拍板 1-B），按剩下的菜照门店的算法重算；
+     * 没设照旧
+     */
+    mainListDiscountRatio () {
+      if (this.splitDiscountStr == null) return this.discountRatio
+      const bill = calcBill(this.orderListModel.list, this.discountStr, this.dishFlags, false)
+      const rest = this.orderListModel.total()
+      if (!bill || rest === 0) return 0
+      const off = rest - (bill.exceeds ? 0 : bill.total)
+      return Math.abs(off) < 0.005 ? 0 : off / rest
+    },
+    /** 分单打折框先填的值：设过就用设过的，主单是百分比就填主单的（12-04 拍板 2-A，店员可改） */
+    splitDiscountInitial () {
+      if (this.splitDiscountStr != null) return this.splitDiscountStr
+      return String(this.discountStr ?? '').includes('p') ? this.discountStr : ''
     },
     discountSkippedPromoCount () {
       return this.useDishesDiscount ? this.selectedByPromo.promo.length : 0
@@ -1927,6 +2066,10 @@ export default {
     },
     orderListModelList (val) {
       this.setOrderListByTableNameInFirebase(val)
+    },
+    /** 分单的菜都放回去了，分单折扣也一起清掉（POS-1258） */
+    'splitOrderListModel.list.length' (n) {
+      if (n === 0) this.splitDiscountStr = null
     }
   },
   async activated () {

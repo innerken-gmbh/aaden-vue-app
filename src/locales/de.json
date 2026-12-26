@@ -783,5 +783,15 @@
   "PosPromoDishUnsynced": "Preis in der Cloud weicht ab – Rabatt an den Kassenpreis angepasst",
   "PosPromoNoDishDiscount": "Artikel mit Aktionspreis können nicht zusätzlich rabattiert werden",
   "PosPromoDishDiscountSkipped": "Artikel mit Aktionspreis werden übersprungen; der Rabatt gilt nur für die übrigen Artikel",
-  "PosPromoNoPromotion": "Keine Aktion"
+  "PosPromoNoPromotion": "Keine Aktion",
+  "SplitBillDiscount": "Rabatt für Teilrechnung",
+  "SplitBillDiscountTips": "Gilt nur für die abgeteilten Positionen: Betrag + $ zieht Euro ab, Zahl + % gibt Prozent. 0 + $ = kein Rabatt für diesen Teil. Der Rabatt der Hauptrechnung bleibt. Leer + $ oder % = Rabatt entfernen.",
+  "SplitDiscountInvalid": "Ungültiger Rabatt für die Teilrechnung (z. B. 5 oder 10 %, höchstens 100 %)",
+  "SplitDiscountExceedsSplitTotal": "Der Rabatt darf den Betrag der Teilrechnung nicht übersteigen",
+  "MainDiscountExceedsRemaining": "Der Rabatt der Hauptrechnung ist höher als die restlichen Positionen. Bitte zuerst den Rabatt der Hauptrechnung ändern.",
+  "SplitDiscountAllDishes": "Alle Positionen sind abgeteilt. Bitte den Rabatt für die Teilrechnung entfernen und stattdessen den Rabatt für die ganze Rechnung nutzen.",
+  "SplitDiscountNegativeTotal": "Die Verrechnung ist höher als die abgeteilten Positionen. Bitte den Rabatt für die Teilrechnung entfernen oder mehr Positionen wählen.",
+  "SplitDiscountDishUnknown": "Artikeldaten konnten nicht geladen werden, der Rabatt für die Teilrechnung lässt sich nicht berechnen. Bitte erneut versuchen oder den Rabatt entfernen.",
+  "SplitDiscountNoDrinks": "(ohne Getränke)",
+  "SplitDiscountDrinksOnly": "(nur Getränke)"
 }

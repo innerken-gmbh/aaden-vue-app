@@ -17,7 +17,9 @@
             :label="$t('AmountOrPercentage')"
             :error-count="inputTips.length"
             :messages="inputTips"
+            :suffix="prefillSuffix"
             v-model="localDiscountStr"
+            @beforeinput="onBeforeInput"
         ></v-text-field>
       </v-card-text>
       <v-card-actions>
@@ -49,6 +51,7 @@ import { sum } from 'lodash-es'
 import DishDocker from 'aaden-base-model/lib/Models/DishDocker'
 import IKUtils from 'innerken-js-utils'
 import { optionalAuthorizeAsync } from '@/oldjs/api'
+import { splitDiscountLabel } from '@/api/splitDiscount'
 
 const keyboardLayout =
     [
@@ -85,12 +88,28 @@ export default {
     // 选中的行里有几行是活动行：单菜打折不打它们（POS-1131），框里提示一句
     skippedPromoCount: {
       default: 0
+    },
+    // 分单时给分出去的部分整单打折（POS-1258）：只把折扣串交给 submitSplitDiscount，不发请求，结账时一起传给门店
+    splitMode: {
+      type: Boolean,
+      default: false
+    },
+    // 收下分单折扣（null = 取消分单折扣），返回 false 表示没收下（金额不对、没输老板密码），框不关
+    submitSplitDiscount: {
+      type: Function,
+      default: async () => false
+    },
+    // 分单打折打开时先填上的折扣（主单是百分比时就是它，店员可以改）
+    initialDiscountStr: {
+      default: ''
     }
   },
   data: function () {
     return {
       localDiscountStr: '',
       localDiscountType: '',
+      // 分单打折预填的折扣串，还没改过时才有值；一改就清空（整单、单菜折扣不预填，一直是空的）
+      untouchedPrefill: '',
       predefinedDiscount: [],
       keyboardLayout
     }
@@ -112,7 +131,9 @@ export default {
         case '9':
         case '0':
         case '.':
-          this.localDiscountStr += key
+          // 预填的值没改过时，第一个数字是重新输入，不接在后面（10 再按 0 会变成 100）
+          this.localDiscountStr = this.untouchedPrefill ? key : this.localDiscountStr + key
+          this.untouchedPrefill = ''
           break
         case 'mdi-close-box':
           this.realShow = false
@@ -127,8 +148,15 @@ export default {
           break
         case 'C':
           this.localDiscountStr = ''
+          this.untouchedPrefill = ''
           break
       }
+    },
+    /** 实体键盘 / 系统软键盘直接在框里改：和屏幕键盘一样，没改过的预填值先清掉再输入；退格、删除是在原值上改 */
+    onBeforeInput (e) {
+      if (!this.untouchedPrefill) return
+      if (e.inputType.startsWith('insert')) this.localDiscountStr = ''
+      this.untouchedPrefill = ''
     },
     async getAllPredefinedDiscount () {
       this.predefinedDiscount = (await GlobalConfig.getSettings('predefinedDiscount') ?? '').split(',').filter(t => t !== '')
@@ -146,7 +174,20 @@ export default {
         this.getAllPredefinedDiscount()
       }
     },
+    /** 分单打折：输入框空着按 $ / % 就是取消分单折扣；预填的百分比没改过，按 $ 或 % 都照原来的百分比（不会变成减几欧） */
+    async submitSplit (discountStr) {
+      if (discountStr == null && this.untouchedPrefill.includes('p')) discountStr = this.untouchedPrefill
+      const input = String(discountStr ?? this.localDiscountStr ?? '').trim()
+      const str = discountStr == null && this.localDiscountType === 1 && !input.includes('p') ? input + 'p' : input
+      if (!(await this.submitSplitDiscount(input === '' ? null : str))) return
+      if (input !== '') await this.addNewPredefinedDiscount(str)
+      this.realShow = false
+    },
     async submitDiscount (discountStr = null) {
+      if (this.splitMode) {
+        await this.submitSplit(discountStr)
+        return
+      }
       if (discountStr == null) {
         discountStr = this.localDiscountStr + (this.localDiscountType === 1 ? 'p' : '')
       }
@@ -217,15 +258,27 @@ export default {
       }
       this.localDiscountStr = ''
       this.localDiscountType = 0
+      this.untouchedPrefill = ''
+      // 分单打折：先填上主单的百分比或上次设的值，店员按 % / $ 确认或改。% 和 k / g（不含酒水 / 仅酒水）显示在后缀里
+      const initial = String(this.initialDiscountStr ?? '')
+      if (val && this.splitMode && initial !== '') {
+        this.localDiscountStr = initial.replace(/p.*$/, '')
+        this.untouchedPrefill = initial
+      }
     }
   },
   computed: {
+    /** 预填的是百分比就在框里标出 %（酒水限制也标上）；改过以后由店员按 $ / % 决定，不再标 */
+    prefillSuffix () {
+      if (!this.untouchedPrefill.includes('p')) return ''
+      return splitDiscountLabel(this.untouchedPrefill).replace(/^[^%]*/, '')
+    },
     /**
      * 输入框下面的小字：原来的用法提示一直在；选中的行里有活动行时再加一行「活动价的菜已跳过」（POS-1131）。
      * 两行都放在输入框自己的提示区里（error-count 跟着行数，不然 Vuetify 只显示第一条）
      */
     inputTips () {
-      const tips = [this.$t('CashDiscountUseTips')]
+      const tips = [this.$t(this.splitMode ? 'SplitBillDiscountTips' : 'CashDiscountUseTips')]
       if (this.useDishesDiscount && this.skippedPromoCount > 0) tips.push(this.$t('PosPromoDishDiscountSkipped'))
       return tips
     },
