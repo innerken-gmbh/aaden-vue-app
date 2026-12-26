@@ -86,10 +86,15 @@ export default {
     skippedPromoCount: {
       default: 0
     },
-    // 分单时给分出去的部分整单打折（POS-1258）：只把折扣串交回去（split-discount 事件），不发请求，结账时一起传给门店
+    // 分单时给分出去的部分整单打折（POS-1258）：只把折扣串交给 submitSplitDiscount，不发请求，结账时一起传给门店
     splitMode: {
       type: Boolean,
       default: false
+    },
+    // 收下分单折扣（null = 取消分单折扣），返回 false 表示没收下（金额不对、没输老板密码），框不关
+    submitSplitDiscount: {
+      type: Function,
+      default: async () => false
     },
     // 分单打折打开时先填上的折扣（主单是百分比时就是它，店员可以改）
     initialDiscountStr: {
@@ -155,19 +160,26 @@ export default {
         this.getAllPredefinedDiscount()
       }
     },
+    /** 分单打折：输入框空着按 $ / % 就是取消分单折扣；带着 10pk / 10pg 这种完整的折扣串按哪个键都原样用 */
+    async submitSplit (discountStr) {
+      const input = String(discountStr ?? this.localDiscountStr ?? '').trim()
+      const str = discountStr == null && this.localDiscountType === 1 && !input.includes('p') ? input + 'p' : input
+      if (!(await this.submitSplitDiscount(input === '' ? null : str))) return
+      if (input !== '') await this.addNewPredefinedDiscount(str)
+      this.realShow = false
+    },
     async submitDiscount (discountStr = null) {
+      if (this.splitMode) {
+        await this.submitSplit(discountStr)
+        return
+      }
       if (discountStr == null) {
         discountStr = this.localDiscountStr + (this.localDiscountType === 1 ? 'p' : '')
       }
       const discountPattern = /^([0-9]+(\.[0-9]+)?)?((p)+([kg])?)?$/
-      // 分单打折：按分出去这几道菜的原价合计算，不带主单的折扣
-      const priceBefore = this.splitMode
-        ? sum(this.dishesItems.map(it => parseFloat(it.price) * it.count))
-        : (this.dishesItems.length === 0 ? this.totalPriceWithSingle : this.totalPriceWithDiscount)
+      const priceBefore = this.dishesItems.length === 0 ? this.totalPriceWithSingle : this.totalPriceWithDiscount
       let priceAfter = priceBefore
-      if (this.splitMode) {
-        priceAfter = DishDocker.calculatePriceWithDiscount(priceBefore, discountStr)
-      } else if (this.dishesItems.length > 0) {
+      if (this.dishesItems.length > 0) {
         const subPrice = sum(this.dishesItems.map(it => DishDocker.calculateDiscountPrice(it.count *
             parseFloat(it.price), discountStr)))
         priceAfter = priceBefore - subPrice
@@ -180,12 +192,7 @@ export default {
       }
       const realSubmitDiscount = async () => {
         await this.addNewPredefinedDiscount(discountStr)
-        if (this.splitMode) {
-          this.$emit('split-discount', discountStr)
-          this.realShow = false
-        } else {
-          await this.sendDiscount(discountStr)
-        }
+        await this.sendDiscount(discountStr)
         this.localDiscountStr = ''
         this.localDiscountType = 0
       }
@@ -236,10 +243,10 @@ export default {
       }
       this.localDiscountStr = ''
       this.localDiscountType = 0
-      // 分单打折：先填上继承来的百分比或上次设的值，店员按 % / $ 确认或改
+      // 分单打折：先填上主单的百分比或上次设的值，店员按 % / $ 确认或改。k / g（只打酒水以外 / 只打酒水）连着 p 一起留着
       const initial = String(this.initialDiscountStr ?? '')
       if (val && this.splitMode && initial !== '') {
-        this.localDiscountStr = initial.replace(/p.*$/, '')
+        this.localDiscountStr = /p[kg]$/.test(initial) ? initial : initial.replace('p', '')
         this.localDiscountType = initial.includes('p') ? 1 : 0
       }
     }

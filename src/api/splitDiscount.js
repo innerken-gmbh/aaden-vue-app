@@ -1,18 +1,22 @@
 import hillo from 'hillo'
 import i18n from '@/i18n'
-import DishDocker from 'aaden-base-model/lib/Models/DishDocker'
-import { round } from 'lodash-es'
+import { parseDiscount } from '@/views/TablePage/splitDiscountMath'
 
 /**
  * 分单时给分出去的部分单独打整单折扣（POS-1195 / POS-1258）。
  * 门店 PHP 新版本在 Complex.php?op=capabilities 里回 splitDiscount: true；老 PHP 没有这个 op，就不显示入口，
  * 分单照旧（不传 splitDiscountStr，老 PHP 也不认它）。
+ * 不含税定价的店（RestaurantInfo.taxExclusiveMode）也不显示：门店把固定金额当税前金额再加税，和收银机显示的对不上；
+ * 这个设置读不到时同样不显示。
  */
 let supported = null
 export async function isSplitDiscountSupported () {
   if (supported === null) {
-    supported = hillo.silentGet('Complex.php', { op: 'capabilities' })
-      .then(res => res?.content?.splitDiscount === true)
+    supported = Promise.all([
+      hillo.silentGet('Complex.php', { op: 'capabilities' }),
+      hillo.silentGet('Restaurant.php', { op: 'view' })
+    ])
+      .then(([res, info]) => res?.content?.splitDiscount === true && String(info?.content?.[0]?.taxExclusiveMode) === '0')
       .catch(() => false)
   }
   const ok = await supported
@@ -21,14 +25,28 @@ export async function isSplitDiscountSupported () {
   return ok
 }
 
-/** 分出去的部分按自己的折扣算出的应付（和门店 PHP 一样：减金额直接减，百分比按比例） */
-export function splitPriceWithDiscount (total, splitDiscountStr) {
-  return round(DishDocker.calculatePriceWithDiscount(total, splitDiscountStr), 2)
+/**
+ * 门店菜品表上决定能不能打整单折扣的两个标记，按菜 id：{ [dishesId]: { pfand, downPayment } }。
+ * 桌上的菜（op=dishesInTable）只带明细行自己的 isPfand，门店打折看的是菜品表的 isPfandDish / isDownPayment，
+ * 菜单接口又不含押金菜，所以单独读一次整张菜品表（含停用和已删除的菜）。读不到或缺列就抛错，不猜
+ */
+export async function loadDishFlags () {
+  const dishes = (await hillo.silentGet('DCache.php', { op: 'showDCacheProperty', lang: 'DE' }))?.content
+  if (!Array.isArray(dishes) || dishes.length === 0) throw new Error('dish flags missing')
+  const flags = {}
+  dishes.forEach(d => {
+    if (d.isPfandDish == null || d.isDownPayment == null) throw new Error('dish flags missing')
+    flags[d.id] = { pfand: String(d.isPfandDish) !== '0', downPayment: String(d.isDownPayment) !== '0' }
+  })
+  return Object.freeze(flags)
 }
 
-/** 折扣串给人看：10p → -10%，5 → -5 */
+/** 折扣串给人看：10p → -10%，5 → -5，10pk → -10%（不含酒水），10pg → -10%（仅酒水） */
 export function splitDiscountLabel (discountStr) {
-  return '-' + String(discountStr ?? '').replace('p', '%')
+  const d = parseDiscount(discountStr)
+  if (!d) return ''
+  const scope = { k: 'SplitDiscountNoDrinks', g: 'SplitDiscountDrinksOnly' }[d.scope]
+  return '-' + d.value + (d.percent ? '%' : '') + (scope ? ' ' + i18n.t(scope) : '')
 }
 
 const SPLIT_DISCOUNT_REFUSED = {
