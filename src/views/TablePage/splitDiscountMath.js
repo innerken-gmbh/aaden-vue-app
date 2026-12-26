@@ -60,7 +60,8 @@ function tempDiscountCents (discountStr, price) {
  * 收银机上的一行 → 算钱用的行。flags 是门店菜品表上的标记（loadDishFlags），没有这道菜返回 null（判断不了，不能猜）。
  * moved = true：菜挪到分单上，PHP 会重新记价；false：留在主单上，价就是单上现在的价。
  * keepsLinePrice（POS-1625）：自由价菜（ea）、称重菜的 price 是单上的价，已经含加价配料。修好的门店照这个价挪；
- * 老门店会再加一次配料，账单就是那个数，显示和收的钱也要跟着它
+ * 老门店会再加一次配料，账单就是那个数，显示和收的钱也要跟着它。
+ * 修好的门店对没带 dodIds 的行仍用老算法（给没更新的 App 留的），这里同一个条件；桌上读来的行都带 dodIds
  */
 function billLine (dish, flags, moved, keepsLinePrice) {
   const flag = flags?.[dish.dishesId]
@@ -71,7 +72,7 @@ function billLine (dish, flags, moved, keepsLinePrice) {
   if (moved && !['gel', 'gk', 'lk'].includes(code)) {
     const free = dish.isFree === true || dish.isFree === '1'
     const openPrice = code.includes('ea') || dish.productAmount != null
-    if (free || !openPrice || !keepsLinePrice) {
+    if (free || !openPrice || !keepsLinePrice || !dish.dodIds) {
       price = (free ? 0 : openPrice ? price : num(dish.originPrice)) + num(dish.addPrice)
     }
   }

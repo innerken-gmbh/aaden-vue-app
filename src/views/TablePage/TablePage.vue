@@ -1745,9 +1745,12 @@ export default {
         } finally {
           this.splitDiscountLoading = false
         }
-        const split = this.splitOrderListModel.list
         // 等的时候把菜都放回去了：不结账
-        if (split.length === 0) return
+        if (this.splitOrderListModel.list.length === 0) return
+      }
+      // 等的时候折扣可能被取消、菜也可能又选了：按现在的状态判断，取消了折扣就走普通分单 / 整桌结账
+      if (this.splitDiscountStr != null) {
+        const split = this.splitOrderListModel.list
         const problem = splitDiscountProblem({
           split,
           rest: this.orderListModel.list,
