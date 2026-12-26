@@ -26,6 +26,14 @@ export async function isSplitDiscountSupported () {
 }
 
 /**
+ * 门店分单时，带加价配料的自由价菜 / 称重菜是不是按单上的价挪（POS-1625）。没有这个标志的老门店会多加一次配料。
+ * 不缓存：门店后端会在收银页开着的时候升级，设分单折扣和付款前都现问一次。连不上门店就抛错，不猜
+ */
+export async function loadSplitKeepsLinePrice () {
+  return (await hillo.silentGet('Complex.php', { op: 'capabilities' }))?.content?.splitKeepsLinePrice === true
+}
+
+/**
  * 门店菜品表上决定能不能打整单折扣的两个标记，按菜 id：{ [dishesId]: { pfand, downPayment } }。
  * 桌上的菜（op=dishesInTable）只带明细行自己的 isPfand，门店打折看的是菜品表的 isPfandDish / isDownPayment，
  * 菜单接口又不含押金菜，所以单独读一次整张菜品表（含停用和已删除的菜）。读不到或缺列就抛错，不猜

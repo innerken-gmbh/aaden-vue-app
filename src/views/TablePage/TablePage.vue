@@ -755,7 +755,7 @@ import {
   setUuidInFirebase
 } from '@/api/customerDiaplay'
 import { round } from 'lodash-es'
-import { isSplitDiscountSupported, loadDishFlags, splitDiscountLabel } from '@/api/splitDiscount'
+import { isSplitDiscountSupported, loadDishFlags, loadSplitKeepsLinePrice, splitDiscountLabel } from '@/api/splitDiscount'
 import { calcBill, splitDiscountProblem } from '@/views/TablePage/splitDiscountMath'
 import router from '@/router'
 import { clearGlobalCart, getActiveCodes } from '@/api/scanQr'
@@ -867,6 +867,8 @@ export default {
       splitDiscountLoading: false,
       // 菜品表上的押金 / 定金标记，开分单折扣框时读（loadDishFlags）
       dishFlags: null,
+      // 门店分单时自由价菜按单上的价挪（POS-1625），没有就是会多加一次配料的老门店；和 dishFlags 一起读，付款前再读一次
+      splitKeepsLinePrice: false,
       // 这次分单折扣已经放行到多大的比例（大额折扣要老板密码）
       splitDiscountRatioOk: 0,
       overrideConsumeTypeId: null,
@@ -1156,7 +1158,7 @@ export default {
       if (password == null) return
       this.splitDiscountLoading = true
       try {
-        this.dishFlags = await loadDishFlags()
+        [this.dishFlags, this.splitKeepsLinePrice] = await Promise.all([loadDishFlags(), loadSplitKeepsLinePrice()])
       } catch (e) {
         console.log(e)
         IKUtils.showError(this.$t('SplitDiscountDishUnknown'))
@@ -1171,17 +1173,21 @@ export default {
       this.discountModelShow = true
     },
     splitDiscountLabel,
+    /** 分出去的菜按 discountStr 打整单折扣是多少，和门店记的账单一样 */
+    calcSplitBill (split, discountStr) {
+      return calcBill(split, discountStr, this.dishFlags, true, this.splitKeepsLinePrice)
+    },
     /** 设分单折扣（null = 取消）。算不出或超了就提示、不收，返回 false */
     async setSplitDiscount (discountStr) {
       if (discountStr != null) {
         const split = this.splitOrderListModel.list
-        const problem = splitDiscountProblem({ split, discountStr, flags: this.dishFlags })
+        const problem = splitDiscountProblem({ split, discountStr, flags: this.dishFlags, keepsLinePrice: this.splitKeepsLinePrice })
         if (problem) {
           IKUtils.showError(this.$t(problem))
           return false
         }
         this.splitDiscountRatioOk = 0
-        if (!(await this.authorizeSplitRatio(calcBill(split, discountStr, this.dishFlags).ratio))) return false
+        if (!(await this.authorizeSplitRatio(this.calcSplitBill(split, discountStr).ratio))) return false
       }
       this.splitDiscountStr = discountStr
       return true
@@ -1502,7 +1508,7 @@ export default {
         // 分单单独打折（POS-1258）：分出去的部分按自己的折扣、照门店的算法算；没设照旧按主单折扣比例
         const splitDiscountStr = paymentType === 'splitOrder' ? this.splitDiscountStr : null
         const splitTotal = splitDiscountStr != null
-          ? calcBill(checkoutFactory.list, splitDiscountStr, this.dishFlags).total
+          ? this.calcSplitBill(checkoutFactory.list, splitDiscountStr).total
           : null
         const priceTotal = splitTotal ?? round(checkoutFactory.total() * (1 - this.discountRatio), 2)
         if (includesEaDl && priceTotal < 0) {
@@ -1727,19 +1733,37 @@ export default {
     needSplitOrder: async function () {
       // 设了分单折扣（POS-1258）：菜全分出去了、折扣超了、主单剩下的菜不够减主单的折扣，都先拦下，选的菜和折扣留着
       if (this.splitDiscountStr != null) {
+        if (this.splitDiscountLoading) return
+        // 门店可能在设完折扣以后升级了（POS-1625）：付款前再问一次按哪种价挪，键盘上的数才和账单一样
+        this.splitDiscountLoading = true
+        try {
+          this.splitKeepsLinePrice = await loadSplitKeepsLinePrice()
+        } catch (e) {
+          console.log(e)
+          IKUtils.showError(this.$t('SplitDiscountDishUnknown'))
+          return
+        } finally {
+          this.splitDiscountLoading = false
+        }
+        // 等的时候把菜都放回去了：不结账
+        if (this.splitOrderListModel.list.length === 0) return
+      }
+      // 等的时候折扣可能被取消、菜也可能又选了：按现在的状态判断，取消了折扣就走普通分单 / 整桌结账
+      if (this.splitDiscountStr != null) {
         const split = this.splitOrderListModel.list
         const problem = splitDiscountProblem({
           split,
           rest: this.orderListModel.list,
           discountStr: this.splitDiscountStr,
           mainDiscountStr: this.discountStr,
-          flags: this.dishFlags
+          flags: this.dishFlags,
+          keepsLinePrice: this.splitKeepsLinePrice
         })
         if (problem) {
           IKUtils.showError(this.$t(problem))
           return
         }
-        if (!(await this.authorizeSplitRatio(calcBill(split, this.splitDiscountStr, this.dishFlags).ratio))) return
+        if (!(await this.authorizeSplitRatio(this.calcSplitBill(split, this.splitDiscountStr).ratio))) return
       }
       if (this.orderListModel.count() === 0) {
         this.orderListModel.loadTTDishList(this.splitOrderListModel.list)
@@ -1825,8 +1849,8 @@ export default {
     },
     /** 分单按钮上的金额（设了分单折扣时）：和门店算出的账单一样；现在不能这样分单（折扣超了等）就显示 —，不显示错的数 */
     splitPayTotal () {
-      const query = { split: this.splitOrderListModel.list, discountStr: this.splitDiscountStr, flags: this.dishFlags }
-      return splitDiscountProblem(query) ? null : calcBill(query.split, query.discountStr, query.flags).total
+      const query = { split: this.splitOrderListModel.list, discountStr: this.splitDiscountStr, flags: this.dishFlags, keepsLinePrice: this.splitKeepsLinePrice }
+      return splitDiscountProblem(query) ? null : this.calcSplitBill(query.split, query.discountStr).total
     },
     /**
      * 右边主单列表的折扣比例：设了分单折扣时主单的折扣全部留在剩下的菜上（12-04 拍板 1-B），按剩下的菜照门店的算法重算；
