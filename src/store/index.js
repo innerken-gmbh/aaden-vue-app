@@ -57,9 +57,7 @@ export default new Vuex.Store({
     dinePosTables: { at: 0, inUse: {} },
     // 每秒走一次，等了几分钟、还剩几分钟按它算（只用来显示）
     dineOpenNow: Date.now(),
-    // 点了没开、挂着请求的桌：弹三选一（确认并开桌 / 只开桌 / 拒绝）
-    dineOpenChoice: null,
-    // 要拒绝的请求：列表、三选一、单页顶条上点「拒绝」都交给 DineOpenRequestDialog 处理
+    // 要拒绝的请求：列表、确认框、单页顶条上点「拒绝」都交给 DineOpenRequestDialog 处理
     dineOpenRejectTarget: null,
     // 每确认成一次加一：单页上看到了就重新读这一桌
     dineOpenDoneSeq: 0
@@ -95,14 +93,9 @@ export default new Vuex.Store({
     },
     OPEN_DINE_REQUEST (state, request) {
       state.dineOpenListShow = false
-      state.dineOpenChoice = null
       state.dineOpenTarget = request
     },
-    SHOW_DINE_OPEN_CHOICE (state, request) {
-      state.dineOpenChoice = request
-    },
     REJECT_DINE_REQUEST (state, request) {
-      state.dineOpenChoice = null
       state.dineOpenRejectTarget = request
     },
     DINE_REJECT_DONE (state) {

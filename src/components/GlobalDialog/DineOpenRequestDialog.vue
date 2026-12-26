@@ -71,6 +71,15 @@
                     @click="REJECT_DINE_REQUEST(r)"
                 >{{ $t('DineOpenReject') }}
                 </v-btn>
+                <!-- 只开桌（POS-883，原来在点桌弹的三选一里，POS-1490 挪到这里）：不要密码、不占码，照常进桌开单，请求继续挂着，之后在单页顶上确认 -->
+                <v-btn
+                    v-if="!r.open"
+                    class="ml-2"
+                    outlined
+                    small
+                    @click="openOnly(r)"
+                >{{ $t('DineOpenOpenOnlyShort') }}
+                </v-btn>
                 <v-btn
                     class="ml-2"
                     color="primary"
@@ -83,58 +92,6 @@
             </div>
           </template>
         </div>
-      </v-card>
-    </v-dialog>
-
-    <!-- 点了没开、挂着请求的桌：三选一（POS-883） -->
-    <v-dialog
-        :value="!!dineOpenChoice"
-        max-width="420px"
-        @input="!$event && SHOW_DINE_OPEN_CHOICE(null)"
-    >
-      <v-card
-          v-if="dineOpenChoice"
-          class="pa-4"
-          rounded="lg"
-      >
-        <div class="d-flex align-center mb-1">
-          <div class="text-h5 font-weight-black">{{ dineOpenChoice.tableName }}</div>
-          <v-spacer/>
-          <v-btn
-              icon
-              @click="SHOW_DINE_OPEN_CHOICE(null)"
-          >
-            <v-icon>mdi-close</v-icon>
-          </v-btn>
-        </div>
-        <div class="text-body-2">{{ $t('DineOpenGuestAsked', { party: partyText(dineOpenChoice) }) }}</div>
-        <div class="text-caption grey--text text--darken-1 mb-4">{{ waitText(dineOpenChoice) }}</div>
-        <v-btn
-            block
-            class="mb-2"
-            color="primary"
-            depressed
-            large
-            @click="OPEN_DINE_REQUEST(dineOpenChoice)"
-        >{{ $t('DineOpenChoiceConfirm') }}
-        </v-btn>
-        <v-btn
-            block
-            class="mb-1"
-            large
-            outlined
-            @click="openOnly(dineOpenChoice)"
-        >{{ $t('DineOpenChoiceOpenOnly') }}
-        </v-btn>
-        <div class="text-caption grey--text text-center mb-3">{{ $t('DineOpenChoiceOpenOnlyHint') }}</div>
-        <v-btn
-            block
-            color="error"
-            large
-            text
-            @click="REJECT_DINE_REQUEST(dineOpenChoice)"
-        >{{ $t('DineOpenReject') }}
-        </v-btn>
       </v-card>
     </v-dialog>
 
@@ -171,7 +128,8 @@
           </v-btn>
         </div>
 
-        <!-- 确认结果（POS-902 / POS-901） -->
+        <!-- 确认结果（POS-902 / POS-901）：只在有要收银员看的（退回、没送出、改单没改成、要人工核对、门店还在处理）时留在框里；
+             都顺利时关掉框、顶上提示一下，不再要点「知道了」（POS-1490） -->
         <template v-if="result">
           <div class="text-h6 font-weight-bold mb-1">
             <v-icon
@@ -320,8 +278,44 @@
               <div class="text-body-2">{{ $t('DineOpenTypeLocked') }}</div>
             </v-alert>
 
+            <!-- 逐档改人数（POS-1329）：桌还没开、选的自助类型有价格档时每档一行（成人、13–18 岁、6–12 岁……），默认是客人逐档选的 -->
             <div
-                v-if="editable"
+                v-if="byTier"
+                class="mb-3 mt-2"
+                style="display: grid;grid-template-columns: 1fr 1fr;grid-gap: 16px"
+            >
+              <div
+                  v-for="tier in pickedType.tiers"
+                  :key="'tier-' + tier.dishId"
+              >
+                <div class="text-subtitle-2 mb-1">
+                  {{ tier.name }}
+                  <span
+                      v-if="tier.roundDishCount > 0"
+                      class="text-caption grey--text"
+                  >· {{ $t('DineOpenTierDishes', { count: tier.roundDishCount }) }}</span>
+                </div>
+                <div class="d-flex align-center">
+                  <v-btn
+                      icon
+                      outlined
+                      @click="setTier(tier.dishId, tierCount(tier.dishId) - 1)"
+                  >
+                    <v-icon>mdi-minus</v-icon>
+                  </v-btn>
+                  <div class="text-h6 mx-4">{{ tierCount(tier.dishId) }}</div>
+                  <v-btn
+                      icon
+                      outlined
+                      @click="setTier(tier.dishId, tierCount(tier.dishId) + 1)"
+                  >
+                    <v-icon>mdi-plus</v-icon>
+                  </v-btn>
+                </div>
+              </div>
+            </div>
+            <div
+                v-else-if="editable"
                 class="mb-3 mt-2"
                 style="display: grid;grid-template-columns: 1fr 1fr;grid-gap: 16px"
             >
@@ -377,6 +371,15 @@
                 text
                 type="warning"
             >{{ $t(queuedRefusalKey) }}
+            </v-alert>
+            <!-- 按确认的人数预告（POS-1328）：等着的一轮退回几道（额度和限量菜，客人页列出菜名）、客人购物车超出几道（不替客人删，客人页提示删掉） -->
+            <v-alert
+                v-if="partyOutcome"
+                class="mb-3"
+                dense
+                text
+                type="warning"
+            >{{ partyOutcomeText }}
             </v-alert>
             <!-- 等着的一轮按确认的人数算额度，超出的退回客人购物车（POS-897 / POS-902） -->
             <v-alert
@@ -515,8 +518,9 @@ const MESSAGE_TEXT = {
  * 扫码点餐 / 堂食版的开桌请求（POS-275，POS-883 跟云端 POS-897 / 899 / 901 / 902 对齐）。挂在 App 上：
  * - 每秒的任务队列里按云端给的 nextPollSeconds 拉列表（有堂食的店 3 秒，没有的 5 分钟），带 openTables=1，已开桌上挂着的请求也要；
  *   有新请求时响一声，按会话算，桌开了（请求从「待开桌」挪到「已开桌」）不再响；
- * - 列表分「待开桌」和「已开桌 · 待确认」两组；点没开、挂着请求的桌弹三选一；
- * - 确认框：打开时用服务员密码占住这一桌（带 adjust，已开的桌云端现读门店），确认开桌或拒绝，确认后在框里写结果。
+ * - 列表分「待开桌」和「已开桌 · 待确认」两组；点没开、挂着请求的桌直接弹确认框（POS-1490），「只开桌」在列表里；
+ * - 确认框：打开时用服务员密码占住这一桌（带 adjust，已开的桌云端现读门店），确认开桌或拒绝；
+ *   确认都顺利时关框、顶上提示一下，有退回、没送出、改单没成等要看的才在框里写结果（POS-1490）。
  * 服务员密码按这台收银机的规矩取（popAuthorize：关了「用密码」就是默认服务员，开着就弹 PIN）。
  */
 export default {
@@ -525,6 +529,11 @@ export default {
     nextPollAt: 0,
     // 正在拉列表时是那一次的 Promise：确认结果未知时要等它拉完再拉一次新的
     polling: null,
+    // 上一次拉列表成功了：dineOpenRequests 是云端现在的样子（失败时列表清空，不能拿来判断请求还在不在）
+    listOk: false,
+    // 这次打开确认框的时间，和已经发过确认的那一次（seq）：确认结果未知后重试时不再按列表预检（POS-1490 审查）
+    openedAt: 0,
+    confirmSentSeq: -1,
     audio: null,
     seen: new Set(),
     pw: null,
@@ -540,11 +549,13 @@ export default {
     // 确认结果未知（超时、断网）后重拉列表看到的这一桌：checking / waiting / tableOpen / gone / failed（POS-1064）
     recheckState: null,
     form: { mode: 'A_LA_CARTE', consumeTypeId: null, adults: 1, children: 0 },
+    // 逐档改的人数（POS-1329）：类型 id → 价格档 dishId → 人数，服务员动过的才有
+    tierEdits: {},
     // 服务员动过哪几项：已开的桌只传动过的（POS-901），没动的云端沿用门店现在的，不把收银机刚改的又改回去
     touched: { mode: false, type: false, party: false }
   }),
   computed: {
-    ...mapState(['dineOpenRequests', 'dineOpenTarget', 'dineOpenListShow', 'dineOpenChoice', 'dineOpenRejectTarget', 'dineOpenAdjustments', 'dineOpenNow']),
+    ...mapState(['dineOpenRequests', 'dineOpenTarget', 'dineOpenListShow', 'dineOpenRejectTarget', 'dineOpenAdjustments', 'dineOpenNow']),
     ...mapGetters(['dineOpenVisible']),
     groups () {
       return [
@@ -693,7 +704,43 @@ export default {
      * 等着的一轮按确认人数的每轮上限送几道、退几道（POS-1039）：云端和送单截额度同一个算法算好（queuedOutcomes，含额外送的锅底），
      * 这里按上限查表，自己不算；查不到（不会退、老云端）就不提示
      */
+    /**
+     * 逐档改人数（POS-1329）：桌还没开、选的自助类型成人档或儿童档不止一个（比如成人、13–18 岁都是成人档）。
+     * 一个成人档 + 最多一个儿童档的店照旧两行，和云端按成人、儿童落档一样，确认框不变
+     */
+    byTier () {
+      const tiers = this.pickedType?.tiers ?? []
+      const many = tiers.filter(x => x.isForAdult).length > 1 || tiers.filter(x => !x.isForAdult).length > 1
+      return this.editable && !this.tableOpen && many
+    },
+    /**
+     * 云端按人数给了预告（POS-1328，partyOutcomes）、选的人数又在表的范围内（partyMaxPeople）才用它，查不到 = 不退不超；
+     * 老云端、云端没算出来（null）、人数超出范围时退回按上限的那张表（queuedOutcomes）
+     */
+    byParty () {
+      return this.editable && !this.tableOpen && Array.isArray(this.pickedType?.partyOutcomes) &&
+        this.partyCount <= (this.pickedType?.partyMaxPeople ?? 0)
+    },
+    /** 按现在选的成人、儿童查云端的预告；查不到 = 不退不超 */
+    partyOutcome () {
+      if (!this.byParty) return null
+      const o = this.pickedType.partyOutcomes.find(x => x.adults === this.form.adults && x.children === this.partyChildren) ?? null
+      if (!o) return null
+      // 这一轮整批退回（锅底规则）或整轮送不了时，上面已经按整轮说了；云端算 partyOutcomes 不看这些，再说「送几道、退几道」就互相矛盾，只留购物车超出
+      const wholeRound = !!this.queuedRefusal || this.queuedFailedRounds.length > 0
+      const shown = { ...o, back: wholeRound ? 0 : Number(o.back) || 0, cartOver: Number(o.cartOver) || 0 }
+      return shown.back > 0 || shown.cartOver > 0 ? shown : null
+    },
+    partyOutcomeText () {
+      const o = this.partyOutcome
+      if (!o) return ''
+      return [
+        o.back > 0 ? this.$t('DineOpenOverQuota', { people: this.partyCount, send: o.send, back: o.back }) : null,
+        o.cartOver > 0 ? this.$t('DineOpenCartOver', { count: o.cartOver }) : null
+      ].filter(Boolean).join(' · ')
+    },
     queuedOutcome () {
+      if (this.byParty) return null
       if (!this.editable || !this.pickedType || this.freePerRound <= 0) return null
       const outcome = (this.pickedType.queuedOutcomes ?? []).find(o => o.limit === this.freePerRound) ?? null
       // 一道都不退（back=0）就不用提示（POS-1133）
@@ -785,7 +832,7 @@ export default {
   },
   methods: {
     ...mapMutations(['SET_DINE_OPEN_REQUESTS', 'SET_DINE_OPEN_ADJUSTMENTS', 'OPEN_DINE_REQUEST', 'CLOSE_DINE_REQUEST',
-      'SHOW_DINE_OPEN_LIST', 'SHOW_DINE_OPEN_CHOICE', 'REJECT_DINE_REQUEST', 'DINE_REJECT_DONE', 'HIDE_DINE_REQUEST',
+      'SHOW_DINE_OPEN_LIST', 'REJECT_DINE_REQUEST', 'DINE_REJECT_DONE', 'HIDE_DINE_REQUEST',
       'DINE_OPEN_CONFIRMED', 'TICK_DINE_OPEN']),
     /** 拉一次列表，成功回 true。force：不管间隔马上拉，正在拉的那次等它完再拉新的（确认结果未知时要拉到之后的状态） */
     async poll (force = false) {
@@ -811,15 +858,17 @@ export default {
         this.seen = new Set(active.map(r => r.sessionId))
         this.SET_DINE_OPEN_REQUESTS(list)
         this.SET_DINE_OPEN_ADJUSTMENTS(res?.adjustments ?? [])
+        this.listOk = true
         this.nextPollAt = Date.now() + (res?.nextPollSeconds ?? 30) * 1000
         this.pollReporter.succeeded()
         return true
       } catch (e) {
         this.pollReporter.failed(e?.code)
         // 拿不到设备号或云端连不上：一分钟后再试，不打扰收银。
-        // 清掉旧列表：不然断网时点有角标的桌还会被拦到三选一里
+        // 清掉旧列表：不然断网时点有角标的桌还会被拦到确认框里
         // adjustments 留着上一次的：清掉会把「门店还在处理」当成处理完了，人工核对的红条也会跟着没了
         this.SET_DINE_OPEN_REQUESTS([])
+        this.listOk = false
         this.nextPollAt = Date.now() + 60 * 1000
         return false
       }
@@ -869,26 +918,68 @@ export default {
       if (r.claimedBy) parts.push(this.$t('DineOpenClaimedBy', { name: r.claimedBy }))
       return parts.join(' · ')
     },
-    /** 三选一里的「只开桌」：照常进桌开单，请求继续挂着，之后在单页顶上确认 */
+    /** 列表里的「只开桌」：不要密码、不占码，照常进桌开单，请求继续挂着，之后在单页顶上确认（和原来三选一里的一样） */
     openOnly (r) {
-      this.SHOW_DINE_OPEN_CHOICE(null)
+      this.SHOW_DINE_OPEN_LIST(false)
       openOrEnterTable(r.tableName)
     },
     setMode (mode) {
       if (mode == null || mode === this.form.mode) return
       this.form.mode = mode
       this.touched.mode = true
+      // 切回自助：成人、儿童按档位人数重算（POS-1329）
+      this.syncTierParty()
     },
     setType (id) {
       this.form.consumeTypeId = id
       this.touched.type = true
+      this.syncTierParty()
     },
     setParty (key, value) {
       this.form[key] = Math.max(0, value)
       this.touched.party = true
     },
+    /**
+     * 这一档现在几位：服务员改过的，不然是客人逐档选的（同一个类型），再不然按客人的成人、儿童落到第一个成人档、第一个儿童档（和云端 tiersFor 一样）
+     */
+    tierCount (dishId) {
+      const t = this.pickedType
+      if (!t) return 0
+      const edited = this.tierEdits[t.id]
+      if (edited && edited[dishId] != null) return edited[dishId]
+      const d = this.detail ?? {}
+      // 服务员已经改过人数（别的类型、单点下改的）：按现在表单的成人、儿童落档，不退回客人原来选的
+      if (this.touched.party) {
+        const a = t.tiers.find(x => x.isForAdult)
+        const c = t.tiers.find(x => !x.isForAdult)
+        return (a?.dishId === dishId ? this.form.adults ?? 0 : 0) + (c?.dishId === dishId ? this.form.children ?? 0 : 0)
+      }
+      if (d.tiers?.length && d.consumeTypeId === t.id && d.tiers.every(x => t.tiers.some(y => y.dishId === x.dishId))) {
+        return d.tiers.find(x => x.dishId === dishId)?.count ?? 0
+      }
+      const adult = t.tiers.find(x => x.isForAdult)
+      const child = t.tiers.find(x => !x.isForAdult)
+      return (adult?.dishId === dishId ? d.adults ?? 0 : 0) + (child?.dishId === dishId ? d.children ?? 0 : 0)
+    },
+    /** 档位的人数合成成人、儿童写回表单：额度、预告、确认都按它 */
+    syncTierParty () {
+      const t = this.pickedType
+      if (!this.byTier || !t) return
+      this.form.adults = t.tiers.filter(x => x.isForAdult).reduce((n, x) => n + this.tierCount(x.dishId), 0)
+      this.form.children = t.tiers.filter(x => !x.isForAdult).reduce((n, x) => n + this.tierCount(x.dishId), 0)
+    },
+    setTier (dishId, value) {
+      const t = this.pickedType
+      if (!t) return
+      const counts = Object.fromEntries(t.tiers.map(x => [x.dishId, this.tierCount(x.dishId)]))
+      counts[dishId] = Math.max(0, value)
+      this.tierEdits = { ...this.tierEdits, [t.id]: counts }
+      this.touched.party = true
+      this.syncTierParty()
+    },
     async start (target) {
       const seq = ++this.seq
+      this.openedAt = Date.now()
       // 确认框跟着 pw 显示：先清掉上一桌的，等这一桌的密码
       this.pw = null
       this.detail = null
@@ -898,6 +989,7 @@ export default {
       this.recheckState = null
       this.loading = true
       this.touched = { mode: false, type: false, party: false }
+      this.tierEdits = {}
       this.form = { mode: target.mode || 'A_LA_CARTE', consumeTypeId: target.consumeTypeId, adults: target.adults, children: target.children }
       try {
         const pw = await popAuthorize('')
@@ -916,11 +1008,21 @@ export default {
         }
         this.detail = detail
         this.form = this.initialForm(detail)
+        this.syncTierParty()
       } catch (e) {
         if (seq !== this.seq) return
         // 还没拿到密码就出错：确认框跟着 pw 显示，不关掉的话请求挂着却什么都看不见
         if (this.pw == null) {
           this.close()
+          return
+        }
+        // 请求已经没了、或者桌已经开了（比如别的设备、跑堂手机刚确认过）：框里什么都做不了，提示一下关掉，不重复开（POS-1490）
+        const { gone, messageKey } = dineOpenErrorOf(e)
+        if (gone || messageKey === 'dineOpen.alreadyOpen') {
+          toast(this.describe(e, target), null, 'warning', 3000)
+          this.HIDE_DINE_REQUEST(target.sessionId)
+          this.close()
+          this.nextPollAt = 0
           return
         }
         this.error = this.describe(e)
@@ -969,16 +1071,32 @@ export default {
         }
         return fields
       }
-      return {
+      const fields = {
         mode: this.form.mode,
         consumeTypeId: buffet ? this.form.consumeTypeId : null,
         adults: this.form.adults,
         children: this.partyChildren
       }
+      // 逐档的人数（POS-1329）：云端按它开桌；老云端不认这个字段，照成人、儿童
+      if (buffet && this.byTier) {
+        fields.tiers = this.pickedType.tiers.map(x => ({ dishId: x.dishId, count: this.tierCount(x.dishId) })).filter(x => x.count > 0)
+      }
+      return fields
     },
     async open () {
       const target = this.dineOpenTarget
       const seq = this.seq
+      // 框开着的时候这个请求已经在别的设备（另一台收银机、跑堂手机）上确认、拒绝了，或者没了：提示一下关掉，不再确认（POS-1490）。
+      // 这次打开框已经发过确认（结果未知、在重查）时不预检：请求可能就是被这次确认带走的，要再调一次确认拿云端的原结果（退回、没送出等）
+      const elsewhere = this.listOk && this.confirmSentSeq !== seq && !this.recheckState ? this.handledElsewhere(target) : null
+      if (elsewhere) {
+        toast(this.$t(elsewhere, { table: target.tableName }), null, 'warning', 4000)
+        this.HIDE_DINE_REQUEST(target.sessionId)
+        this.close()
+        this.nextPollAt = 0
+        return
+      }
+      this.confirmSentSeq = seq
       this.busy = true
       this.error = ''
       this.recheckState = null
@@ -989,6 +1107,11 @@ export default {
         this.DINE_OPEN_CONFIRMED()
         this.result = res
         this.nextPollAt = 0
+        // 都顺利：不再弹「已开好」要点「知道了」，顶上提示一下就关掉（POS-1490）；有要收银员看的照旧留在框里
+        if (!this.needsReview(res)) {
+          toast(this.doneText(), null, 'success', 3000)
+          this.finish()
+        }
       } catch (e) {
         if (seq !== this.seq) return
         this.error = this.describe(e, target, 'open')
@@ -998,7 +1121,38 @@ export default {
         this.busy = false
       }
     },
-    /** 拒绝：列表、三选一、单页顶条、确认框里点「拒绝」都走这里。先问一句，再要密码（确认框里已经有了就不再要） */
+    /**
+     * 按最新列表看这个请求是不是在别处处理了（POS-1490），返回提示的文案键，没有就是 null：
+     * - 还在列表里、但打开框以后带上了 rejectedAt（请求还挂着时云端只记拒绝时间）→ 已被拒绝；
+     * - 不在列表里：这一桌本来就开着，或者打开框以后读到的收银机桌台显示已开 → 已开桌；
+     *   否则 → 已经不在了。常见的拒绝会清掉请求、列表里直接没了，和过期、结账分不开，文案里一起说
+     */
+    handledElsewhere (target) {
+      const live = this.dineOpenRequests.find(r => r.sessionId === target.sessionId)
+      if (live) return live.rejectedAt && live.rejectedAt !== target.rejectedAt ? 'DineOpenElsewhereRejected' : null
+      const tables = this.$store.state.dinePosTables
+      const opened = target.open || (tables.at > this.openedAt && tables.inUse[target.tableName] === true)
+      return opened ? 'DineOpenElsewhereOpened' : 'DineOpenElsewhereGone'
+    },
+    /**
+     * 确认结果里有要收银员看的（POS-1490）：整轮退回、退回或没送的菜、没送出的轮、改单没改成、要人工核对、门店还在改单。
+     * 都没有时只是开好了（送了几轮、稍后送几轮），提示一下就行
+     */
+    needsReview (r) {
+      return !!r.refusal || r.returnedDishes > 0 || r.droppedDishes > 0 || r.failedRounds > 0 ||
+        !!r.inputIgnored || Object.keys(r.ignoredReasons ?? {}).length > 0 || !!r.manualCheck || r.adjustStatus === 'PENDING'
+    },
+    /** 顺利开好时的提示：「X 号桌已开桌 · 类型 · 几位 · 已送几轮去厨房」 */
+    doneText () {
+      const r = this.result
+      return [
+        this.$t(r.alreadyOpen ? 'DineOpenJoined' : 'DineOpenDone', { table: r.tableName || this.dineOpenTarget?.tableName }),
+        this.resultTypeName,
+        this.resultPeople > 0 ? this.$t('DineOpenParty', { adults: this.resultPeople }) : null,
+        ...this.resultLines
+      ].filter(Boolean).join(' · ')
+    },
+    /** 拒绝：列表、单页顶条、确认框里点「拒绝」都走这里。先问一句，再要密码（确认框里已经有了就不再要） */
     async rejectFlow (target) {
       try {
         const answer = await showConfirmAsyn(this.$t('DineOpenRejectHint'), this.$t('DineOpenRejectTitle', { table: target.tableName }))

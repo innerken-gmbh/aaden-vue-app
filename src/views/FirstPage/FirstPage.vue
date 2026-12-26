@@ -89,7 +89,7 @@
         <language-switcher
             :active="changeLanguage"
             :current-locale-code="currentLocaleCode"
-            :locales="$i18n.messages"
+            :locales="localeList"
             @language-change="changeLanguage"
         />
       </div>
@@ -608,7 +608,7 @@ import { checkout } from '@/api/Repository/OrderInfo'
 import AddressesCard from '@/views/TablePage/Address/AddressesCard.vue'
 import { getRestaurantInfo } from '@/api/restaurantInfoService'
 import store from '@/store'
-import i18n from '@/i18n'
+import i18n, { localeMetaList } from '@/i18n'
 import { uniq } from 'lodash'
 
 const keyboardLayout =
@@ -698,6 +698,10 @@ export default {
     }
   },
   computed: {
+    // 固定引用：LanguageSwitcher 里用 `currentLocale === item` 做身份比较，不能每次返回新数组
+    localeList () {
+      return localeMetaList
+    },
     servantWorkHour () {
       return parseFloat(this.servantWorkMinutes / 60).toFixed(2)
     },
@@ -916,19 +920,20 @@ export default {
     openOrEnterTable: openOrEnterTable,
     /**
      * 客人在这一桌请服务员开桌（POS-275 / POS-883）：
-     * 没开的桌先弹三选一（确认并开桌 / 只开桌、请求继续挂着 / 拒绝）；已开的桌照常进单，不打断加菜，单页顶上有一条确认 / 拒绝
+     * 没开的桌直接弹开桌确认框（POS-1490，原来先弹三选一，餐期步骤太多；「拒绝」在确认框里，「只开桌」在顶栏「待开桌」列表里）；
+     * 已开的桌照常进单，不打断加菜，单页顶上有一条确认 / 拒绝
      */
     tableClicked (tableName) {
       // 服务员拒绝过的、过期的不拦（和角标一样）：不排除的话这张桌进不去
       const request = this.dineOpenVisible.find(r => r.tableName === tableName)
       const inUse = this.tableList.find(t => t.tableName === tableName)?.usageStatus === '1'
       if (request && !request.open && !inUse) {
-        this.SHOW_DINE_OPEN_CHOICE(request)
+        this.OPEN_DINE_REQUEST(request)
       } else {
         this.openOrEnterTable(tableName)
       }
     },
-    ...mapMutations(['HIDE_AUTHORIZE_DIALOG', 'SHOW_DINE_OPEN_CHOICE', 'SHOW_DINE_OPEN_LIST', 'SET_DINE_POS_TABLES']),
+    ...mapMutations(['HIDE_AUTHORIZE_DIALOG', 'OPEN_DINE_REQUEST', 'SHOW_DINE_OPEN_LIST', 'SET_DINE_POS_TABLES']),
     initialUI () {
       if (this.$refs.ins) {
         this.$refs.ins.focus()

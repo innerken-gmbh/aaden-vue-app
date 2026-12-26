@@ -35,7 +35,8 @@ export function claimDineOpenRequest (sessionId, pw, lang) {
  */
 export function confirmDineOpenRequest (sessionId, pw, fields = {}) {
   const body = { pw }
-  for (const k of ['mode', 'consumeTypeId', 'adults', 'children', 'adjust']) {
+  // tiers：逐档的人数（POS-1329），云端按它开桌；之前漏传，确认框里逐档改的人数云端收不到（POS-1490 顺手补上）
+  for (const k of ['mode', 'consumeTypeId', 'adults', 'children', 'adjust', 'tiers']) {
     if (fields[k] !== undefined) body[k] = fields[k]
   }
   return request(`/${sessionId}/open`, body)

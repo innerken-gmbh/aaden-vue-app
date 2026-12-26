@@ -1506,13 +1506,15 @@ export default {
           checkOutType: paymentType,
           splitDiscountStr
         }, checkoutInfo))
-        try {
-          const activeCodes = await getActiveCodes() ?? []
-          if (activeCodes.includes('scanToOrder')) {
-            await clearGlobalCart(this.tableDetailInfo.tableName)
-          }
-        } catch (error) {
-        }
+        // 订阅了 scanToOrder 时清一下 qr-cart，仅此而已：不阻塞结账/跳转，失败静默
+        const tableNameForCart = this.tableDetailInfo?.tableName
+        getActiveCodes()
+          .then(activeCodes => {
+            if ((activeCodes ?? []).includes('scanToOrder') && tableNameForCart) {
+              return clearGlobalCart(tableNameForCart)
+            }
+          })
+          .catch(() => {})
         if (res.success) {
           showSuccessMessage(i18n.t('Success'))
         }
